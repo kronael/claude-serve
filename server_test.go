@@ -1,0 +1,215 @@
+// Unit tests for server handlers.
+// Tests HTTP routing, request parsing, response formatting.
+// Does not test actual Claude CLI execution (see e2e tests).
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestHealthEndpoint(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("GET", "/health", nil)
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d", rec.Code)
+	}
+
+	var resp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	if resp["status"] != "ok" {
+		t.Errorf("expected status ok, got %s", resp["status"])
+	}
+}
+
+func TestVersionEndpoint(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("GET", "/api/version", nil)
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d", rec.Code)
+	}
+
+	var resp VersionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	if resp.Version == "" {
+		t.Error("expected version to be set")
+	}
+}
+
+func TestTagsEndpoint(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("GET", "/api/tags", nil)
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d", rec.Code)
+	}
+
+	var resp TagsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	if len(resp.Models) == 0 {
+		t.Error("expected at least one model")
+	}
+
+	found := false
+	for _, m := range resp.Models {
+		if m.Name == "claude-code" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected claude-code model in tags")
+	}
+}
+
+func TestChatEndpoint_InvalidJSON(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("POST", "/api/chat", bytes.NewBufferString("not json"))
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", rec.Code)
+	}
+}
+
+func TestChatEndpoint_EmptyMessages(t *testing.T) {
+	server := newTestServer()
+
+	body := `{"model":"claude-code","messages":[]}`
+	req := httptest.NewRequest("POST", "/api/chat", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", rec.Code)
+	}
+}
+
+func TestGenerateEndpoint_InvalidJSON(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("POST", "/api/generate", bytes.NewBufferString("not json"))
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", rec.Code)
+	}
+}
+
+func TestGenerateEndpoint_EmptyPrompt(t *testing.T) {
+	server := newTestServer()
+
+	body := `{"model":"claude-code","prompt":""}`
+	req := httptest.NewRequest("POST", "/api/generate", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", rec.Code)
+	}
+}
+
+func TestBuildPrompt(t *testing.T) {
+	server := newTestServer()
+
+	messages := []Message{
+		{Role: "system", Content: "You are helpful"},
+		{Role: "user", Content: "Hello"},
+	}
+
+	prompt := server.buildPrompt(messages)
+
+	if prompt == "" {
+		t.Error("expected non-empty prompt")
+	}
+
+	if !bytes.Contains([]byte(prompt), []byte("[System]:")) {
+		t.Error("expected system prefix in prompt")
+	}
+
+	if !bytes.Contains([]byte(prompt), []byte("[User]:")) {
+		t.Error("expected user prefix in prompt")
+	}
+}
+
+func TestScanChunks(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected []string
+	}{
+		{"Hello.", []string{"Hello."}},
+		{"Hello. World.", []string{"Hello.", " World."}},
+		{"Hello! World?", []string{"Hello!", " World?"}},
+		{"Line1\nLine2", []string{"Line1\n", "Line2"}},
+	}
+
+	for _, tt := range tests {
+		data := []byte(tt.input)
+		var chunks []string
+
+		for len(data) > 0 {
+			advance, token, _ := scanChunks(data, true)
+			if advance == 0 {
+				break
+			}
+			if token != nil {
+				chunks = append(chunks, string(token))
+			}
+			data = data[advance:]
+		}
+
+		if len(chunks) != len(tt.expected) {
+			t.Errorf("input %q: expected %d chunks, got %d", tt.input, len(tt.expected), len(chunks))
+			continue
+		}
+
+		for i, chunk := range chunks {
+			if chunk != tt.expected[i] {
+				t.Errorf("input %q chunk %d: expected %q, got %q", tt.input, i, tt.expected[i], chunk)
+			}
+		}
+	}
+}
+
+func newTestServer() *Server {
+	cfg := &Config{
+		Address:    "127.0.0.1:11435",
+		ClaudePath: "echo",
+		WorkingDir: "/tmp",
+	}
+	return NewServer(cfg, NewClaudeRunner(cfg))
+}
