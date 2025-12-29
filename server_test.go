@@ -205,6 +205,84 @@ func TestScanChunks(t *testing.T) {
 	}
 }
 
+// OpenAI /v1 API tests
+
+func TestV1ModelsEndpoint(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("GET", "/v1/models", nil)
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d", rec.Code)
+	}
+
+	var resp V1ModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	if resp.Object != "list" {
+		t.Errorf("expected object=list, got %s", resp.Object)
+	}
+
+	if len(resp.Data) == 0 {
+		t.Error("expected at least one model")
+	}
+
+	found := false
+	for _, m := range resp.Data {
+		if m.ID == "claude-code" {
+			found = true
+			if m.OwnedBy != "anthropic" {
+				t.Errorf("expected owned_by=anthropic, got %s", m.OwnedBy)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Error("expected claude-code model")
+	}
+}
+
+func TestV1ChatEndpoint_InvalidJSON(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString("not json"))
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", rec.Code)
+	}
+
+	var resp V1ErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	if resp.Error.Type != "invalid_request_error" {
+		t.Errorf("expected error type invalid_request_error, got %s", resp.Error.Type)
+	}
+}
+
+func TestV1ChatEndpoint_EmptyMessages(t *testing.T) {
+	server := newTestServer()
+
+	body := `{"model":"claude-code","messages":[]}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", rec.Code)
+	}
+}
+
 func newTestServer() *Server {
 	cfg := &Config{
 		Address:    "127.0.0.1:11435",

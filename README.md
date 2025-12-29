@@ -1,6 +1,6 @@
 # claude-serve
 
-Go HTTP server wrapping Claude Code CLI as Ollama-compatible API.
+Go HTTP server wrapping Claude Code CLI as Ollama and OpenAI compatible API.
 
 ## Requirements
 
@@ -70,4 +70,20 @@ curl http://localhost:11435/api/tags
 
 ```sh
 curl http://localhost:11435/health
+```
+
+## OpenAI API (/v1)
+
+### Chat completions
+
+```sh
+curl -X POST http://localhost:11435/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"claude-code","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+### List models
+
+```sh
+curl http://localhost:11435/v1/models
 ```

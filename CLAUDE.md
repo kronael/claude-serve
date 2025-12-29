@@ -1,12 +1,12 @@
 # claude-serve
 
-Go HTTP server wrapping Claude Code CLI as Ollama-compatible API.
+Go HTTP server wrapping Claude Code CLI as Ollama and OpenAI compatible API.
 
 ## Structure
 
 ```
 main.go        # Entry, signal handling, graceful shutdown (30s)
-server.go      # HTTP handlers, Ollama API routes
+server.go      # HTTP handlers, Ollama + OpenAI API routes
 claude.go      # CLI wrapper, cmdReader for streaming
 config.go      # Env loading via dotenv
 ```
@@ -32,12 +32,15 @@ Splits on `.` `!` `?` `\n` for natural streaming.
 
 **Error handling**: ClaudeError wraps exec.ExitError with stderr message.
 
-## Ollama Compatibility
+## API Compatibility
 
-Implements subset:
-- POST /api/chat (streaming default, sync with stream:false)
-- POST /api/generate (sync only)
-- GET /api/tags, /api/version, /health
+**Ollama** (`/api/*`):
+- POST /api/chat, /api/generate
+- GET /api/tags, /api/version
+
+**OpenAI** (`/v1/*`):
+- POST /v1/chat/completions (streaming SSE)
+- GET /v1/models
 
 Not implemented: model management, embeddings, keep-alive.
 

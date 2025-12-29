@@ -36,10 +36,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) routes() {
+	// Ollama API
 	s.mux.HandleFunc("POST /api/chat", s.handleChat)
 	s.mux.HandleFunc("POST /api/generate", s.handleGenerate)
 	s.mux.HandleFunc("GET /api/tags", s.handleTags)
 	s.mux.HandleFunc("GET /api/version", s.handleVersion)
+
+	// OpenAI API
+	s.mux.HandleFunc("POST /v1/chat/completions", s.handleV1Chat)
+	s.mux.HandleFunc("GET /v1/models", s.handleV1Models)
+
+	// Health
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 }
 
@@ -90,6 +97,63 @@ type VersionResponse struct {
 
 type ErrorResponse struct {
 	Error string `json:"error"`
+}
+
+// OpenAI API types
+
+type V1ChatRequest struct {
+	Model    string    `json:"model"`
+	Messages []Message `json:"messages"`
+	Stream   *bool     `json:"stream"`
+}
+
+type V1ChatResponse struct {
+	ID      string     `json:"id"`
+	Object  string     `json:"object"`
+	Created int64      `json:"created"`
+	Model   string     `json:"model"`
+	Choices []V1Choice `json:"choices"`
+	Usage   *V1Usage   `json:"usage,omitempty"`
+}
+
+type V1Choice struct {
+	Index        int      `json:"index"`
+	Message      *Message `json:"message,omitempty"`
+	Delta        *V1Delta `json:"delta,omitempty"`
+	FinishReason *string  `json:"finish_reason"`
+}
+
+type V1Delta struct {
+	Role    string `json:"role,omitempty"`
+	Content string `json:"content,omitempty"`
+}
+
+type V1Usage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+type V1ModelsResponse struct {
+	Object string        `json:"object"`
+	Data   []V1ModelInfo `json:"data"`
+}
+
+type V1ModelInfo struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Created int64  `json:"created"`
+	OwnedBy string `json:"owned_by"`
+}
+
+type V1ErrorResponse struct {
+	Error V1Error `json:"error"`
+}
+
+type V1Error struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Code    string `json:"code"`
 }
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
@@ -257,6 +321,199 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := w.Write([]byte(`{"status":"ok"}`)); err != nil {
 		log.Printf("write health response: %v", err)
+	}
+}
+
+// OpenAI API handlers
+
+func (s *Server) handleV1Chat(w http.ResponseWriter, r *http.Request) {
+	var req V1ChatRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.writeV1Error(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return
+	}
+
+	if len(req.Messages) == 0 {
+		s.writeV1Error(w, http.StatusBadRequest, "invalid_request_error", "messages required")
+		return
+	}
+
+	prompt := s.buildPrompt(req.Messages)
+	model := req.Model
+	if model == "" {
+		model = "claude-code"
+	}
+
+	stream := true
+	if req.Stream != nil {
+		stream = *req.Stream
+	}
+
+	ctx := r.Context()
+	if stream {
+		s.streamV1Chat(ctx, w, model, prompt)
+	} else {
+		s.syncV1Chat(ctx, w, model, prompt)
+	}
+}
+
+func (s *Server) streamV1Chat(ctx context.Context, w http.ResponseWriter, model, prompt string) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		s.writeV1Error(w, http.StatusInternalServerError, "server_error", "streaming not supported")
+		return
+	}
+
+	reader, err := s.claude.Stream(ctx, prompt)
+	if err != nil {
+		s.writeV1Error(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	defer reader.Close()
+
+	id := "chatcmpl-" + time.Now().Format("20060102150405")
+	created := time.Now().Unix()
+
+	// Send initial role delta
+	resp := V1ChatResponse{
+		ID:      id,
+		Object:  "chat.completion.chunk",
+		Created: created,
+		Model:   model,
+		Choices: []V1Choice{{
+			Index: 0,
+			Delta: &V1Delta{Role: "assistant"},
+		}},
+	}
+	s.writeSSE(w, resp)
+	flusher.Flush()
+
+	scanner := bufio.NewScanner(reader)
+	scanner.Split(scanChunks)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
+
+	for scanner.Scan() {
+		chunk := scanner.Text()
+		resp := V1ChatResponse{
+			ID:      id,
+			Object:  "chat.completion.chunk",
+			Created: created,
+			Model:   model,
+			Choices: []V1Choice{{
+				Index: 0,
+				Delta: &V1Delta{Content: chunk},
+			}},
+		}
+		s.writeSSE(w, resp)
+		flusher.Flush()
+	}
+
+	if err := scanner.Err(); err != nil {
+		log.Printf("scanner error: %v", err)
+	}
+
+	// Send final chunk with finish_reason
+	stop := "stop"
+	resp = V1ChatResponse{
+		ID:      id,
+		Object:  "chat.completion.chunk",
+		Created: created,
+		Model:   model,
+		Choices: []V1Choice{{
+			Index:        0,
+			Delta:        &V1Delta{},
+			FinishReason: &stop,
+		}},
+	}
+	s.writeSSE(w, resp)
+	if _, err := w.Write([]byte("data: [DONE]\n\n")); err != nil {
+		log.Printf("write done: %v", err)
+	}
+	flusher.Flush()
+}
+
+func (s *Server) syncV1Chat(ctx context.Context, w http.ResponseWriter, model, prompt string) {
+	output, err := s.claude.Run(ctx, prompt)
+	if err != nil {
+		s.writeV1Error(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+
+	stop := "stop"
+	resp := V1ChatResponse{
+		ID:      "chatcmpl-" + time.Now().Format("20060102150405"),
+		Object:  "chat.completion",
+		Created: time.Now().Unix(),
+		Model:   model,
+		Choices: []V1Choice{{
+			Index:        0,
+			Message:      &Message{Role: "assistant", Content: output},
+			FinishReason: &stop,
+		}},
+		Usage: &V1Usage{
+			PromptTokens:     len(prompt) / 4,
+			CompletionTokens: len(output) / 4,
+			TotalTokens:      (len(prompt) + len(output)) / 4,
+		},
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		log.Printf("encode response: %v", err)
+	}
+}
+
+func (s *Server) handleV1Models(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().Unix()
+	resp := V1ModelsResponse{
+		Object: "list",
+		Data: []V1ModelInfo{
+			{ID: "claude-code", Object: "model", Created: now, OwnedBy: "anthropic"},
+			{ID: "claude-code:opus", Object: "model", Created: now, OwnedBy: "anthropic"},
+			{ID: "claude-code:sonnet", Object: "model", Created: now, OwnedBy: "anthropic"},
+			{ID: "claude-code:haiku", Object: "model", Created: now, OwnedBy: "anthropic"},
+		},
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		log.Printf("encode response: %v", err)
+	}
+}
+
+func (s *Server) writeV1Error(w http.ResponseWriter, code int, errType, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	resp := V1ErrorResponse{
+		Error: V1Error{
+			Message: msg,
+			Type:    errType,
+			Code:    errType,
+		},
+	}
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		log.Printf("encode error response: %v", err)
+	}
+}
+
+func (s *Server) writeSSE(w io.Writer, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		log.Printf("json marshal: %v", err)
+		return
+	}
+	if _, err := w.Write([]byte("data: ")); err != nil {
+		log.Printf("write sse prefix: %v", err)
+		return
+	}
+	if _, err := w.Write(data); err != nil {
+		log.Printf("write sse data: %v", err)
+		return
+	}
+	if _, err := w.Write([]byte("\n\n")); err != nil {
+		log.Printf("write sse newlines: %v", err)
 	}
 }
 
