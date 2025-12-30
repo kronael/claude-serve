@@ -42,6 +42,10 @@ Splits on `.` `!` `?` `\n` for natural streaming.
 - POST /v1/chat/completions (streaming SSE)
 - GET /v1/models
 
+**Claude Code** (experimental):
+- WS /v1/claude-stream (bidirectional, stream-json format)
+- Input: `{"type":"user","message":{"role":"user","content":"..."}}`
+
 Not implemented: model management, embeddings, keep-alive.
 
 ## Testing

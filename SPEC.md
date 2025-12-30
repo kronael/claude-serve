@@ -13,7 +13,7 @@ Go proxy exposing Claude Code CLI as HTTP API.
 HTTP server with three API layers:
 1. **Ollama API** (`/api/*`) - compatibility with ollama clients
 2. **OpenAI API** (`/v1/*`) - compatibility with OpenAI clients
-3. **Claude Code API** (`/cc/*`) - full Claude Code features via WebSocket
+3. **Claude Code API** (`/v1/claude-stream`) - full Claude Code via WebSocket
 
 ## API Layers
 
@@ -53,24 +53,19 @@ data: {"choices":[{"delta":{"content":"!"}}]}
 data: [DONE]
 ```
 
-### Layer 3: Claude Code Full (`/cc/*`)
+### Layer 3: Claude Code Full (`/v1/claude-stream`)
 
 WebSocket API exposing full Claude Code capabilities.
 
 ```
-WS   /cc/stream             # bidirectional streaming
-POST /cc/sessions           # create session
-GET  /cc/sessions/:id       # get session info
-POST /cc/sessions/:id/input # send input to session
+WS /v1/claude-stream   # bidirectional streaming (stream-json format)
 ```
 
 **WebSocket Protocol:**
 
 Client → Server:
 ```json
-{"type": "user_message", "content": "List files"}
-{"type": "tool_approval", "tool_use_id": "xxx", "approved": true}
-{"type": "abort"}
+{"type":"user","message":{"role":"user","content":"List files"}}
 ```
 
 Server → Client:
@@ -85,23 +80,8 @@ Server → Client:
 
 ## Session Management
 
-Sessions persist Claude Code conversation state.
-
-```
-POST /cc/sessions
-  → {"session_id": "uuid", "created_at": "..."}
-
-GET /cc/sessions/:id
-  → {"session_id": "...", "turns": 5, "model": "opus"}
-
-DELETE /cc/sessions/:id
-  → {"deleted": true}
-```
-
-Resume via WebSocket:
-```json
-{"type": "resume", "session_id": "previous-uuid"}
-```
+Sessions managed by Claude CLI. Session ID returned in `init` message.
+Resume not yet implemented (requires `--resume` flag).
 
 ## Permission Modes
 
