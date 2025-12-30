@@ -46,7 +46,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/chat/completions", s.handleV1Chat)
 	s.mux.HandleFunc("GET /v1/models", s.handleV1Models)
 
-	// Claude Code API (WebSocket)
+	// Claude Code API
+	s.mux.HandleFunc("GET /v1/sessions", s.handleSessions)
 	s.mux.HandleFunc("GET /v1/claude-stream", s.handleWSStream)
 
 	// Health

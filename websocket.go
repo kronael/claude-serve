@@ -9,18 +9,21 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
-		return true // Allow all origins for now
+		return true
 	},
 }
 
-// ClaudeSession manages a bidirectional claude CLI process
 type ClaudeSession struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
@@ -29,11 +32,72 @@ type ClaudeSession struct {
 	mu     sync.Mutex
 }
 
-// WSMessage represents messages to/from WebSocket
-type WSMessage struct {
-	Type    string          `json:"type"`
-	Content string          `json:"content,omitempty"`
-	Data    json.RawMessage `json:"data,omitempty"`
+type SessionInfo struct {
+	ID         string    `json:"id"`
+	ModifiedAt time.Time `json:"modified_at"`
+	Size       int64     `json:"size"`
+}
+
+type SessionsResponse struct {
+	Sessions []SessionInfo `json:"sessions"`
+}
+
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		s.writeV1Error(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		s.writeV1Error(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+
+	projectDir := strings.ReplaceAll(cwd, "/", "-")
+	sessionsPath := filepath.Join(home, ".claude", "projects", projectDir)
+
+	entries, err := os.ReadDir(sessionsPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(SessionsResponse{Sessions: []SessionInfo{}})
+			return
+		}
+		s.writeV1Error(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+
+	var sessions []SessionInfo
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+
+		if info.Size() == 0 {
+			continue
+		}
+
+		id := strings.TrimSuffix(e.Name(), ".jsonl")
+		sessions = append(sessions, SessionInfo{
+			ID:         id,
+			ModifiedAt: info.ModTime(),
+			Size:       info.Size(),
+		})
+	}
+
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].ModifiedAt.After(sessions[j].ModifiedAt)
+	})
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(SessionsResponse{Sessions: sessions})
 }
 
 func (s *Server) handleWSStream(w http.ResponseWriter, r *http.Request) {
@@ -44,17 +108,18 @@ func (s *Server) handleWSStream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
+	sessionID := r.URL.Query().Get("session")
+
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	session, err := s.startClaudeSession(ctx)
+	session, err := s.startClaudeSession(ctx, sessionID)
 	if err != nil {
 		s.wsError(conn, "failed to start claude: "+err.Error())
 		return
 	}
 	defer session.Close()
 
-	// Read from claude stdout and send to WebSocket
 	go func() {
 		scanner := bufio.NewScanner(session.stdout)
 		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -74,7 +139,6 @@ func (s *Server) handleWSStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Read from WebSocket and send to claude stdin
 	for {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
@@ -98,7 +162,7 @@ func (s *Server) handleWSStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) startClaudeSession(ctx context.Context) (*ClaudeSession, error) {
+func (s *Server) startClaudeSession(ctx context.Context, resumeID string) (*ClaudeSession, error) {
 	dir, err := os.MkdirTemp(s.cfg.WorkingDir, "claude-ws-")
 	if err != nil {
 		return nil, err
@@ -111,6 +175,10 @@ func (s *Server) startClaudeSession(ctx context.Context) (*ClaudeSession, error)
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
 		"--verbose",
+	}
+
+	if resumeID != "" {
+		args = append(args, "--resume", resumeID)
 	}
 
 	cmd := exec.CommandContext(ctx, s.cfg.ClaudePath, args...)
@@ -146,7 +214,6 @@ func (s *Server) startClaudeSession(ctx context.Context) (*ClaudeSession, error)
 		cancel: cancel,
 	}
 
-	// Cleanup on context done
 	go func() {
 		<-ctx.Done()
 		session.Close()
