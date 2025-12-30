@@ -49,6 +49,7 @@ func (s *Server) routes() {
 	// Claude Code API
 	s.mux.HandleFunc("GET /v1/sessions", s.handleSessions)
 	s.mux.HandleFunc("GET /v1/claude-stream", s.handleWSStream)
+	s.mux.HandleFunc("GET /v1/shell", s.handleShell)
 
 	// Health
 	s.mux.HandleFunc("GET /health", s.handleHealth)

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
 )
 
@@ -237,4 +238,74 @@ func (s *Server) wsError(conn *websocket.Conn, msg string) {
 	}
 	data, _ := json.Marshal(resp)
 	conn.WriteMessage(websocket.TextMessage, data)
+}
+
+// Shell WebSocket - raw PTY over WebSocket for xterm.js
+
+type ShellResize struct {
+	Cols int `json:"cols"`
+	Rows int `json:"rows"`
+}
+
+func (s *Server) handleShell(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("shell ws upgrade: %v", err)
+		return
+	}
+	defer conn.Close()
+
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/bash"
+	}
+
+	cmd := exec.Command(shell)
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+
+	ptmx, err := pty.Start(cmd)
+	if err != nil {
+		s.wsError(conn, "failed to start shell: "+err.Error())
+		return
+	}
+	defer ptmx.Close()
+	defer cmd.Process.Kill()
+
+	// PTY -> WebSocket (text mode for xterm.js)
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := ptmx.Read(buf)
+			if err != nil {
+				return
+			}
+			if err := conn.WriteMessage(websocket.TextMessage, buf[:n]); err != nil {
+				return
+			}
+		}
+	}()
+
+	// WebSocket -> PTY
+	for {
+		msgType, data, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+
+		if msgType == websocket.TextMessage {
+			// Check for resize command
+			var resize ShellResize
+			if json.Unmarshal(data, &resize) == nil && resize.Cols > 0 && resize.Rows > 0 {
+				pty.Setsize(ptmx, &pty.Winsize{
+					Cols: uint16(resize.Cols),
+					Rows: uint16(resize.Rows),
+				})
+				continue
+			}
+		}
+
+		if _, err := ptmx.Write(data); err != nil {
+			return
+		}
+	}
 }

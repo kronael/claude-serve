@@ -45,7 +45,8 @@ Splits on `.` `!` `?` `\n` for natural streaming.
 **Claude Code**:
 - GET /v1/sessions (list sessions for cwd)
 - WS /v1/claude-stream?session=<id> (resume session)
-- Input: `{"type":"user","message":{"role":"user","content":"..."}}`
+- WS /v1/shell (PTY shell for xterm.js)
+- Resize: `{"cols":80,"rows":24}`
 
 Not implemented: model management, embeddings, keep-alive.
 
