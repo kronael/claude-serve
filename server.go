@@ -306,6 +306,7 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request) {
 			{Name: "claude-code", ModifiedAt: time.Now(), Size: 0},
 			{Name: "claude-code:opus", ModifiedAt: time.Now(), Size: 0},
 			{Name: "claude-code:sonnet", ModifiedAt: time.Now(), Size: 0},
+			{Name: "claude-code:haiku", ModifiedAt: time.Now(), Size: 0},
 		},
 	}
 	w.Header().Set("Content-Type", "application/json")

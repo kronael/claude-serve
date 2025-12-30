@@ -25,7 +25,7 @@ Default: http://127.0.0.1:11435
 
 ## Configuration
 
-Create `.env` file (optional, defaults work for standard Claude CLI):
+Create `.env` file (optional):
 
 ```sh
 ADDRESS=127.0.0.1:11435
@@ -36,54 +36,57 @@ CLAUDE_WORKING_DIR=/tmp
 
 ## API
 
-### Chat (streaming)
+### Ollama (`/api/*`)
 
 ```sh
+# Chat (streaming by default)
 curl -X POST http://localhost:11435/api/chat \
-  -H "Content-Type: application/json" \
   -d '{"model":"claude-code","messages":[{"role":"user","content":"Hello"}]}'
-```
 
-### Chat (sync)
-
-```sh
+# Chat (sync)
 curl -X POST http://localhost:11435/api/chat \
-  -H "Content-Type: application/json" \
-  -d '{"model":"claude-code","messages":[{"role":"user","content":"Hello"}],"stream":false}'
-```
+  -d '{"model":"claude-code","messages":[...],"stream":false}'
 
-### Generate
-
-```sh
+# Generate
 curl -X POST http://localhost:11435/api/generate \
-  -H "Content-Type: application/json" \
   -d '{"model":"claude-code","prompt":"Write a haiku"}'
-```
 
-### List models
-
-```sh
+# List models
 curl http://localhost:11435/api/tags
 ```
 
-### Health check
+### OpenAI (`/v1/*`)
+
+```sh
+# Chat completions (streaming SSE)
+curl -X POST http://localhost:11435/v1/chat/completions \
+  -d '{"model":"claude-code","messages":[{"role":"user","content":"Hello"}]}'
+
+# List models
+curl http://localhost:11435/v1/models
+```
+
+### Claude Code (`/v1/*`)
+
+```sh
+# List sessions for current working directory
+curl http://localhost:11435/v1/sessions
+```
+
+**WebSocket endpoints:**
+
+- `ws://localhost:11435/v1/claude-stream` - Claude Code streaming
+  - Query: `?session=<id>` to resume session
+  - Send: JSON messages, receive: stream-json output
+- `ws://localhost:11435/v1/shell` - PTY shell for xterm.js
+  - Resize: `{"cols":80,"rows":24}`
+
+### Health
 
 ```sh
 curl http://localhost:11435/health
 ```
 
-## OpenAI API (/v1)
+## Development
 
-### Chat completions
-
-```sh
-curl -X POST http://localhost:11435/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model":"claude-code","messages":[{"role":"user","content":"Hello"}]}'
-```
-
-### List models
-
-```sh
-curl http://localhost:11435/v1/models
-```
+See CLAUDE.md for build commands and patterns.

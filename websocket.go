@@ -63,7 +63,9 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if os.IsNotExist(err) {
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(SessionsResponse{Sessions: []SessionInfo{}})
+			if err := json.NewEncoder(w).Encode(SessionsResponse{Sessions: []SessionInfo{}}); err != nil {
+				log.Printf("encode sessions: %v", err)
+			}
 			return
 		}
 		s.writeV1Error(w, http.StatusInternalServerError, "server_error", err.Error())
@@ -98,7 +100,9 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	})
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(SessionsResponse{Sessions: sessions})
+	if err := json.NewEncoder(w).Encode(SessionsResponse{Sessions: sessions}); err != nil {
+		log.Printf("encode sessions: %v", err)
+	}
 }
 
 func (s *Server) handleWSStream(w http.ResponseWriter, r *http.Request) {

@@ -283,6 +283,63 @@ func TestV1ChatEndpoint_EmptyMessages(t *testing.T) {
 	}
 }
 
+func TestSessionsEndpoint(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("GET", "/v1/sessions", nil)
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d", rec.Code)
+	}
+
+	var resp struct {
+		Sessions []struct {
+			ID string `json:"id"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	// Sessions may be empty, but response must be valid
+	if resp.Sessions == nil {
+		t.Error("expected sessions array, got nil")
+	}
+}
+
+func TestTagsEndpoint_HasHaiku(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("GET", "/api/tags", nil)
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	var resp TagsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	// Verify model count matches /v1/models
+	if len(resp.Models) != 4 {
+		t.Errorf("expected 4 models, got %d", len(resp.Models))
+	}
+
+	found := false
+	for _, m := range resp.Models {
+		if m.Name == "claude-code:haiku" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected claude-code:haiku model in tags")
+	}
+}
+
 func newTestServer() *Server {
 	cfg := &Config{
 		Address:    "127.0.0.1:11435",

@@ -7,6 +7,7 @@ Go HTTP server wrapping Claude Code CLI as Ollama and OpenAI compatible API.
 ```
 main.go        # Entry, signal handling, graceful shutdown (30s)
 server.go      # HTTP handlers, Ollama + OpenAI API routes
+websocket.go   # WebSocket handlers: claude-stream, shell, sessions
 claude.go      # CLI wrapper, cmdReader for streaming
 config.go      # Env loading via dotenv
 ```

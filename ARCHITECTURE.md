@@ -20,6 +20,11 @@ HTTP server implementing Ollama API subset.
 - `POST /api/generate` - text generation
 - `GET /api/tags` - list models
 - `GET /api/version` - version info
+- `POST /v1/chat/completions` - OpenAI chat (streaming SSE)
+- `GET /v1/models` - OpenAI models list
+- `GET /v1/sessions` - list Claude sessions
+- `WS /v1/claude-stream` - Claude Code WebSocket (stream-json)
+- `WS /v1/shell` - PTY shell WebSocket
 - `GET /health` - health check
 
 **Request Flow**:

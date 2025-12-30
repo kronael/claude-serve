@@ -81,7 +81,7 @@ Server → Client:
 ## Session Management
 
 Sessions managed by Claude CLI. Session ID returned in `init` message.
-Resume not yet implemented (requires `--resume` flag).
+Resume via `?session=<id>` query param on `/v1/claude-stream`.
 
 ## Permission Modes
 
