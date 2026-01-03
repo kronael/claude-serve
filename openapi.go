@@ -255,6 +255,10 @@ const openapiSpec = `{
             "type": "boolean",
             "description": "Return raw stream-json with full tool calls/results (NDJSON)",
             "default": false
+          },
+          "system_prompt": {
+            "type": "string",
+            "description": "Custom system prompt to use for the session"
           }
         }
       },

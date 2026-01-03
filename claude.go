@@ -18,19 +18,20 @@ type RunOptions struct {
 	AllowedTools    string
 	DisallowedTools string
 	PermissionMode  string
+	SystemPrompt    string
 }
 
-func (c *ClaudeRunner) Run(ctx context.Context, prompt string, opts *RunOptions) (string, error) {
-	dir, err := c.tempDir()
+func (runner *ClaudeRunner) Run(ctx context.Context, prompt string, opts *RunOptions) (string, error) {
+	dir, err := runner.tempDir()
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
 
-	cmd := c.cmd(ctx, prompt, dir, opts, false)
+	cmd := runner.cmd(ctx, prompt, dir, opts, false)
 	out, err := cmd.Output()
-	if e, ok := err.(*exec.ExitError); ok {
-		return "", &ClaudeError{string(e.Stderr), e.ExitCode()}
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		return "", &ClaudeError{string(exitErr.Stderr), exitErr.ExitCode()}
 	}
 	if err != nil {
 		return "", err
@@ -38,12 +39,12 @@ func (c *ClaudeRunner) Run(ctx context.Context, prompt string, opts *RunOptions)
 	return strings.TrimSpace(string(out)), nil
 }
 
-func (c *ClaudeRunner) Stream(ctx context.Context, prompt string, opts *RunOptions) (io.ReadCloser, error) {
-	dir, err := c.tempDir()
+func (runner *ClaudeRunner) Stream(ctx context.Context, prompt string, opts *RunOptions) (io.ReadCloser, error) {
+	dir, err := runner.tempDir()
 	if err != nil {
 		return nil, err
 	}
-	cmd := c.cmd(ctx, prompt, dir, opts, false)
+	cmd := runner.cmd(ctx, prompt, dir, opts, false)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		os.RemoveAll(dir)
@@ -57,12 +58,12 @@ func (c *ClaudeRunner) Stream(ctx context.Context, prompt string, opts *RunOptio
 	return &cmdReader{stdout, cmd, dir}, nil
 }
 
-func (c *ClaudeRunner) StreamJSON(ctx context.Context, prompt string, opts *RunOptions) (io.ReadCloser, error) {
-	dir, err := c.tempDir()
+func (runner *ClaudeRunner) StreamJSON(ctx context.Context, prompt string, opts *RunOptions) (io.ReadCloser, error) {
+	dir, err := runner.tempDir()
 	if err != nil {
 		return nil, err
 	}
-	cmd := c.cmd(ctx, prompt, dir, opts, true)
+	cmd := runner.cmd(ctx, prompt, dir, opts, true)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		os.RemoveAll(dir)
@@ -76,15 +77,15 @@ func (c *ClaudeRunner) StreamJSON(ctx context.Context, prompt string, opts *RunO
 	return &cmdReader{stdout, cmd, dir}, nil
 }
 
-func (c *ClaudeRunner) tempDir() (string, error) {
-	base := c.cfg.WorkingDir
+func (runner *ClaudeRunner) tempDir() (string, error) {
+	base := runner.cfg.WorkingDir
 	if base == "" {
 		base = os.TempDir()
 	}
 	return os.MkdirTemp(base, "claude-")
 }
 
-func (c *ClaudeRunner) cmd(ctx context.Context, prompt, dir string, opts *RunOptions, streamJSON bool) *exec.Cmd {
+func (runner *ClaudeRunner) cmd(ctx context.Context, prompt, dir string, opts *RunOptions, streamJSON bool) *exec.Cmd {
 	args := []string{"--print", "-p", prompt}
 	if streamJSON {
 		args = append(args, "--output-format", "stream-json", "--verbose")
@@ -102,8 +103,11 @@ func (c *ClaudeRunner) cmd(ctx context.Context, prompt, dir string, opts *RunOpt
 		if opts.PermissionMode != "" {
 			args = append(args, "--permission-mode", opts.PermissionMode)
 		}
+		if opts.SystemPrompt != "" {
+			args = append(args, "--system-prompt", opts.SystemPrompt)
+		}
 	}
-	cmd := exec.CommandContext(ctx, c.cfg.ClaudePath, args...)
+	cmd := exec.CommandContext(ctx, runner.cfg.ClaudePath, args...)
 	cmd.Dir = dir
 	return cmd
 }
@@ -114,10 +118,10 @@ type cmdReader struct {
 	dir string
 }
 
-func (r *cmdReader) Close() error {
-	r.ReadCloser.Close()
-	err := r.cmd.Wait()
-	os.RemoveAll(r.dir)
+func (reader *cmdReader) Close() error {
+	reader.ReadCloser.Close()
+	err := reader.cmd.Wait()
+	os.RemoveAll(reader.dir)
 	return err
 }
 
@@ -126,9 +130,9 @@ type ClaudeError struct {
 	Code int
 }
 
-func (e *ClaudeError) Error() string {
-	if e.Msg != "" {
-		return e.Msg
+func (err *ClaudeError) Error() string {
+	if err.Msg != "" {
+		return err.Msg
 	}
-	return fmt.Sprintf("claude exited with code %d", e.Code)
+	return fmt.Sprintf("claude exited with code %d", err.Code)
 }

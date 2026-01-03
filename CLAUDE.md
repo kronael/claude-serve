@@ -31,6 +31,10 @@ make run       # Build and run server
 
 Run single test: `go test -v -run TestName ./...`
 
+## Naming
+
+Use descriptive variable names, not single letters: `server`, `reader`, `request`.
+
 ## Key Patterns
 
 **Streaming**: `exec.Cmd.StdoutPipe()` with `scanChunks()` splitter.

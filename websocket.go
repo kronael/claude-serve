@@ -20,17 +20,17 @@ import (
 
 func newUpgrader(cfg *Config) websocket.Upgrader {
 	return websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool {
+		CheckOrigin: func(request *http.Request) bool {
 			// In dev mode (no auth), allow all origins
 			if cfg.JWTSecret == "" {
 				return true
 			}
 			// In production, validate origin matches host
-			origin := r.Header.Get("Origin")
+			origin := request.Header.Get("Origin")
 			if origin == "" {
 				return true // No origin header (non-browser)
 			}
-			host := r.Host
+			host := request.Host
 			return strings.Contains(origin, host)
 		},
 	}
@@ -54,15 +54,15 @@ type SessionsResponse struct {
 	Sessions []SessionInfo `json:"sessions"`
 }
 
-func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
+func (server *Server) handleSessions(writer http.ResponseWriter, request *http.Request) {
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
 	path := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwd, "/", "-"))
 
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(SessionsResponse{Sessions: []SessionInfo{}})
+		writer.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(writer).Encode(SessionsResponse{Sessions: []SessionInfo{}})
 		return
 	}
 
@@ -85,24 +85,24 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		return sessions[i].ModifiedAt.After(sessions[j].ModifiedAt)
 	})
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(SessionsResponse{Sessions: sessions})
+	writer.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(writer).Encode(SessionsResponse{Sessions: sessions})
 }
 
-func (s *Server) handleWSStream(w http.ResponseWriter, r *http.Request) {
-	upgrader := newUpgrader(s.cfg)
-	conn, err := upgrader.Upgrade(w, r, nil)
+func (server *Server) handleWSStream(writer http.ResponseWriter, request *http.Request) {
+	upgrader := newUpgrader(server.cfg)
+	conn, err := upgrader.Upgrade(writer, request, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := context.WithCancel(request.Context())
 	defer cancel()
 
-	session, err := s.startClaudeSession(ctx, r.URL.Query().Get("session"))
+	session, err := server.startClaudeSession(ctx, request.URL.Query().Get("session"))
 	if err != nil {
-		s.wsError(conn, "failed to start claude: "+err.Error())
+		server.wsError(conn, "failed to start claude: "+err.Error())
 		return
 	}
 	defer session.Close()
@@ -132,8 +132,8 @@ func (s *Server) handleWSStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) startClaudeSession(ctx context.Context, resume string) (*ClaudeSession, error) {
-	dir, err := os.MkdirTemp(s.cfg.WorkingDir, "claude-ws-")
+func (server *Server) startClaudeSession(ctx context.Context, resume string) (*ClaudeSession, error) {
+	dir, err := os.MkdirTemp(server.cfg.WorkingDir, "claude-ws-")
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (s *Server) startClaudeSession(ctx context.Context, resume string) (*Claude
 		args = append(args, "--resume", resume)
 	}
 
-	cmd := exec.CommandContext(ctx, s.cfg.ClaudePath, args...)
+	cmd := exec.CommandContext(ctx, server.cfg.ClaudePath, args...)
 	cmd.Dir = dir
 
 	stdin, err := cmd.StdinPipe()
@@ -171,14 +171,14 @@ func (s *Server) startClaudeSession(ctx context.Context, resume string) (*Claude
 	return sess, nil
 }
 
-func (s *ClaudeSession) Close() error {
-	s.cancel()
-	s.stdin.Close()
-	s.stdout.Close()
-	return s.cmd.Wait()
+func (session *ClaudeSession) Close() error {
+	session.cancel()
+	session.stdin.Close()
+	session.stdout.Close()
+	return session.cmd.Wait()
 }
 
-func (s *Server) wsError(conn *websocket.Conn, msg string) {
+func (server *Server) wsError(conn *websocket.Conn, msg string) {
 	data, _ := json.Marshal(map[string]string{"type": "error", "error": msg})
 	conn.WriteMessage(websocket.TextMessage, data)
 }
@@ -188,9 +188,9 @@ type shellResize struct {
 	Rows int `json:"rows"`
 }
 
-func (s *Server) handleShell(w http.ResponseWriter, r *http.Request) {
-	upgrader := newUpgrader(s.cfg)
-	conn, err := upgrader.Upgrade(w, r, nil)
+func (server *Server) handleShell(writer http.ResponseWriter, request *http.Request) {
+	upgrader := newUpgrader(server.cfg)
+	conn, err := upgrader.Upgrade(writer, request, nil)
 	if err != nil {
 		return
 	}
@@ -205,7 +205,7 @@ func (s *Server) handleShell(w http.ResponseWriter, r *http.Request) {
 
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
-		s.wsError(conn, "failed to start shell: "+err.Error())
+		server.wsError(conn, "failed to start shell: "+err.Error())
 		return
 	}
 	defer ptmx.Close()
