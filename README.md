@@ -108,13 +108,12 @@ websocat ws://localhost:11435/v1/shell                      # PTY shell
 
 Shell resize: `{"cols":80,"rows":24}`
 
-Session file access via WebDAV at `/v1/sessions/{id}/files/`:
+File access via WebDAV at `/v1/sessions/{id}/files/` (get ID from `/v1/active`):
 ```sh
-# Session ID shown on WebSocket connect
-curl http://localhost:11435/v1/sessions/abc123/files/       # List files
-curl http://localhost:11435/v1/sessions/abc123/files/out.txt         # GET
-curl -X PUT -d 'content' .../files/input.txt                         # PUT
-curl -X DELETE .../files/old.txt                                     # DELETE
+curl http://localhost:11435/v1/sessions/{id}/files/         # List
+curl http://localhost:11435/v1/sessions/{id}/files/out.txt  # GET
+curl -X PUT -d 'data' http://localhost:11435/v1/sessions/{id}/files/in.txt
+curl -X DELETE http://localhost:11435/v1/sessions/{id}/files/old.txt
 ```
 
 ### Health

@@ -1,4 +1,4 @@
-.PHONY: build release test smoke lint clean run fmt deps
+.PHONY: build release test smoke lint clean run fmt deps image
 
 build:
 	go build -o ./tmp/main .
@@ -31,5 +31,8 @@ fmt:
 deps:
 	go mod download
 	go mod tidy
+
+image:
+	docker build -t claude-serve .
 
 all: build
