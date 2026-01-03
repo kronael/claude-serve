@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -457,9 +458,27 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type HealthResponse struct {
+	Status string `json:"status"`
+	Claude string `json:"claude,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if _, err := w.Write([]byte(`{"status":"ok"}`)); err != nil {
+
+	resp := HealthResponse{Status: "ok"}
+
+	// Check if Claude CLI is available
+	path, err := exec.LookPath(s.cfg.ClaudePath)
+	if err != nil {
+		resp.Status = "degraded"
+		resp.Error = "claude cli not found"
+	} else {
+		resp.Claude = path
+	}
+
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		log.Printf("write health response: %v", err)
 	}
 }

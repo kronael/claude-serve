@@ -18,7 +18,23 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-var upgrader = websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+func newUpgrader(cfg *Config) websocket.Upgrader {
+	return websocket.Upgrader{
+		CheckOrigin: func(r *http.Request) bool {
+			// In dev mode (no auth), allow all origins
+			if cfg.JWTSecret == "" {
+				return true
+			}
+			// In production, validate origin matches host
+			origin := r.Header.Get("Origin")
+			if origin == "" {
+				return true // No origin header (non-browser)
+			}
+			host := r.Host
+			return strings.Contains(origin, host)
+		},
+	}
+}
 
 type ClaudeSession struct {
 	cmd    *exec.Cmd
@@ -74,6 +90,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWSStream(w http.ResponseWriter, r *http.Request) {
+	upgrader := newUpgrader(s.cfg)
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -172,6 +189,7 @@ type shellResize struct {
 }
 
 func (s *Server) handleShell(w http.ResponseWriter, r *http.Request) {
+	upgrader := newUpgrader(s.cfg)
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
