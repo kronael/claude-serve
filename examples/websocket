@@ -20,7 +20,7 @@ echo
 SESSION="${1:-}"
 if [ -n "$SESSION" ]; then
     echo "resuming session: $SESSION"
-    exec websocat "ws://$HOST/v1/claude-stream?session=$SESSION"
+    exec websocat "ws://$HOST/v1/claude-stream?resume=$SESSION"
 else
     echo "starting new session (ctrl-c to exit)"
     exec websocat "ws://$HOST/v1/claude-stream"

@@ -3,15 +3,15 @@
 # Run once to generate credentials, then export JWT_TOKEN for other examples
 
 set -e
-JWT_BIN="${JWT_BIN:-./tmp/jwt}"
+MAIN="${MAIN:-./tmp/main}"
 
-if [ ! -x "$JWT_BIN" ]; then
-    echo "build jwt first: make build"
+if [ ! -x "$MAIN" ]; then
+    echo "build first: make build"
     exit 1
 fi
 
-SECRET=$($JWT_BIN secret)
-TOKEN=$($JWT_BIN token "$SECRET")
+SECRET=$($MAIN jwt secret)
+TOKEN=$($MAIN jwt token "$SECRET")
 
 cat <<EOF
 # Server: add to .env then restart
