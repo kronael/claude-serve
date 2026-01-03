@@ -56,6 +56,7 @@ type SessionInfo struct {
 
 type SessionsResponse struct {
 	Sessions []SessionInfo `json:"sessions"`
+	Active   []string      `json:"active"`
 }
 
 func (server *Server) handleSessions(writer http.ResponseWriter, request *http.Request) {
@@ -89,8 +90,14 @@ func (server *Server) handleSessions(writer http.ResponseWriter, request *http.R
 		return sessions[i].ModifiedAt.After(sessions[j].ModifiedAt)
 	})
 
+	var active []string
+	server.sessions.Range(func(key, _ any) bool {
+		active = append(active, key.(string))
+		return true
+	})
+
 	writer.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(writer).Encode(SessionsResponse{Sessions: sessions})
+	json.NewEncoder(writer).Encode(SessionsResponse{Sessions: sessions, Active: active})
 }
 
 func (server *Server) handleWSStream(writer http.ResponseWriter, request *http.Request) {
