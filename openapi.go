@@ -6,7 +6,7 @@ const openapiSpec = `{
     "title": "claude-serve API",
     "description": "HTTP server wrapping Claude Code CLI with Ollama and OpenAI compatible APIs.",
     "version": "1.0.0",
-    "license": {"name": "MIT"}
+    "license": {"name": "GPL-3.0", "url": "https://www.gnu.org/licenses/gpl-3.0.html"}
   },
   "servers": [{"url": "http://127.0.0.1:11435"}],
   "paths": {
