@@ -1,4 +1,4 @@
-.PHONY: build release test smoke lint clean run fmt deps image
+.PHONY: build release install test smoke lint clean run fmt deps image
 
 build:
 	go build -o ./tmp/main .
@@ -7,6 +7,10 @@ build:
 release:
 	go build -ldflags="-s -w" -o main .
 	go build -ldflags="-s -w" -o jwt ./cmd/jwt
+
+install: release
+	install -m 755 main $(DESTDIR)/usr/local/bin/claude-serve
+	install -m 755 jwt $(DESTDIR)/usr/local/bin/claude-serve-jwt
 
 test:
 	go test -short -v ./...
