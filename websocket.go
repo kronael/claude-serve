@@ -16,6 +16,7 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
+	"golang.org/x/net/webdav"
 )
 
 func newUpgrader(cfg *Config) websocket.Upgrader {
@@ -37,11 +38,14 @@ func newUpgrader(cfg *Config) websocket.Upgrader {
 }
 
 type ClaudeSession struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	cancel context.CancelFunc
-	mu     sync.Mutex
+	ID       string
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	stdout   io.ReadCloser
+	cancel   context.CancelFunc
+	workDir  string
+	davLocks webdav.LockSystem
+	mu       sync.Mutex
 }
 
 type SessionInfo struct {
@@ -105,7 +109,10 @@ func (server *Server) handleWSStream(writer http.ResponseWriter, request *http.R
 		server.wsError(conn, "failed to start claude: "+err.Error())
 		return
 	}
-	defer session.Close()
+	defer func() {
+		session.Close()
+		server.sessions.Delete(session.ID)
+	}()
 
 	go func() {
 		scanner := bufio.NewScanner(session.stdout)
@@ -137,50 +144,74 @@ func (server *Server) startClaudeSession(ctx context.Context, resume string) (*C
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	cleanup := func() { cancel(); os.RemoveAll(dir) }
 
-	args := []string{"--print", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"}
+	args := []string{
+		"--print", "--output-format", "stream-json",
+		"--input-format", "stream-json", "--verbose",
+	}
 	if resume != "" {
 		args = append(args, "--resume", resume)
 	}
 
+	ctx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, server.cfg.ClaudePath, args...)
 	cmd.Dir = dir
 
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		cleanup()
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		stdin.Close()
-		cleanup()
-		return nil, err
-	}
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
-		stdin.Close()
-		stdout.Close()
-		cleanup()
+		cancel()
+		os.RemoveAll(dir)
 		return nil, err
 	}
 
-	sess := &ClaudeSession{cmd: cmd, stdin: stdin, stdout: stdout, cancel: cancel}
-	go func() { <-ctx.Done(); sess.Close(); os.RemoveAll(dir) }()
-	return sess, nil
+	id := strings.TrimPrefix(filepath.Base(dir), "claude-ws-")
+	session := &ClaudeSession{
+		ID:       id,
+		cmd:      cmd,
+		stdin:    stdin,
+		stdout:   stdout,
+		cancel:   cancel,
+		workDir:  dir,
+		davLocks: webdav.NewMemLS(),
+	}
+	server.sessions.Store(id, session)
+	return session, nil
 }
 
-func (session *ClaudeSession) Close() error {
+func (session *ClaudeSession) Close() {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.cancel == nil {
+		return
+	}
 	session.cancel()
+	session.cancel = nil
 	session.stdin.Close()
 	session.stdout.Close()
-	return session.cmd.Wait()
+	session.cmd.Wait()
 }
 
 func (server *Server) wsError(conn *websocket.Conn, msg string) {
 	data, _ := json.Marshal(map[string]string{"type": "error", "error": msg})
 	conn.WriteMessage(websocket.TextMessage, data)
+}
+
+func (server *Server) handleSessionFiles(writer http.ResponseWriter, request *http.Request) {
+	id := request.PathValue("id")
+	val, ok := server.sessions.Load(id)
+	if !ok {
+		http.Error(writer, "session not found", http.StatusNotFound)
+		return
+	}
+	session := val.(*ClaudeSession)
+
+	handler := &webdav.Handler{
+		FileSystem: webdav.Dir(session.workDir),
+		LockSystem: session.davLocks,
+		Prefix:     "/v1/sessions/" + id + "/files",
+	}
+	handler.ServeHTTP(writer, request)
 }
 
 type shellResize struct {

@@ -9,16 +9,18 @@ import (
 	"net/http"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/swaggest/swgui/v5emb"
 )
 
 type Server struct {
-	cfg     *Config
-	claude  *ClaudeRunner
-	mux     *http.ServeMux
-	handler http.Handler
+	cfg      *Config
+	claude   *ClaudeRunner
+	mux      *http.ServeMux
+	handler  http.Handler
+	sessions sync.Map // map[string]*ClaudeSession
 }
 
 func NewServer(cfg *Config, claude *ClaudeRunner) *Server {
@@ -50,8 +52,10 @@ func CORSMiddleware(cfg *Config, next http.Handler) http.Handler {
 
 		// Handle preflight
 		if request.Method == "OPTIONS" {
-			writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			writer.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			writer.Header().Set("Access-Control-Allow-Methods",
+				"GET, POST, PUT, DELETE, OPTIONS, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE")
+			writer.Header().Set("Access-Control-Allow-Headers",
+				"Authorization, Content-Type, Depth, Destination, Overwrite")
 			writer.Header().Set("Access-Control-Max-Age", "86400")
 			writer.WriteHeader(http.StatusNoContent)
 			return
@@ -84,6 +88,8 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("GET /v1/sessions", server.handleSessions)
 	server.mux.HandleFunc("GET /v1/claude-stream", server.handleWSStream)
 	server.mux.HandleFunc("GET /v1/shell", server.handleShell)
+	server.mux.HandleFunc("/v1/sessions/{id}/files/", server.handleSessionFiles)
+	server.mux.HandleFunc("/v1/sessions/{id}/files", server.handleSessionFiles)
 
 	// Health
 	server.mux.HandleFunc("GET /health", server.handleHealth)
