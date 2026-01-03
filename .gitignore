@@ -3,3 +3,5 @@ log/
 *.log
 claude-serve
 *.pid
+main
+jwt
