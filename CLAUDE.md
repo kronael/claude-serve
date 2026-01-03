@@ -33,7 +33,8 @@ Run single test: `go test -v -run TestName ./...`
 
 ## Naming
 
-Use descriptive variable names, not single letters: `server`, `reader`, `request`.
+Use descriptive names, not single letters: `server`, `reader`, `request`.
+Exception: small anonymous funcs, loop indices, formulas (`i`, `x`).
 
 ## Key Patterns
 
