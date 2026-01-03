@@ -3,139 +3,141 @@
 ## Overview
 
 ```
-HTTP Request → AuthMiddleware → Server → ClaudeRunner → Claude CLI → Response
-     ↓              ↓             ↓           ↓
-  Ollama         JWT          Handler     exec.Cmd
-  Format       Validate       Routing     Streaming
+┌─────────────────────────────────────────────────────────────┐
+│                      HTTP Server                             │
+│  ┌──────────────┐   ┌──────────────┐   ┌──────────────────┐ │
+│  │ AuthMiddleware│ → │   Router     │ → │    Handlers      │ │
+│  │  (JWT/HMAC)  │   │              │   │                  │ │
+│  └──────────────┘   └──────────────┘   └────────┬─────────┘ │
+└─────────────────────────────────────────────────┼───────────┘
+                                                  │
+              ┌───────────────────────────────────┼───────────┐
+              │                                   ▼           │
+              │  ┌──────────────┐   ┌──────────────────────┐  │
+              │  │ ClaudeRunner │ → │     Claude CLI       │  │
+              │  │  (exec.Cmd)  │   │   (subprocess)       │  │
+              │  └──────────────┘   └──────────────────────┘  │
+              │                                               │
+              │  Temp directories: CLAUDE_WORKING_DIR/claude-*│
+              └───────────────────────────────────────────────┘
 ```
 
 ## Components
 
-### Server (server.go)
+### server.go - HTTP/WebSocket Handlers
 
-HTTP server implementing Ollama API subset.
-
-**Routes**:
-- `POST /api/chat` - chat completion (streaming/sync)
-- `POST /api/generate` - text generation
-- `GET /api/tags` - list models
-- `GET /api/version` - version info
+Routes:
+- `POST /api/chat` - Ollama chat (streaming NDJSON)
+- `POST /api/generate` - Ollama generate
+- `GET /api/tags`, `/api/version` - Ollama metadata
 - `POST /v1/chat/completions` - OpenAI chat (streaming SSE)
-- `GET /v1/models` - OpenAI models list
-- `GET /v1/sessions` - list Claude sessions
-- `WS /v1/claude-stream` - Claude Code WebSocket (stream-json)
-- `WS /v1/shell` - PTY shell WebSocket
-- `GET /health` - health check
+- `GET /v1/models` - OpenAI models
+- `GET /health` - Health check
 
-**Request Flow**:
-1. AuthMiddleware validates JWT (if JWT_SECRET set)
-2. Parse JSON request body
-3. Validate required fields
-4. Build prompt from messages
-5. Call ClaudeRunner (stream or sync)
-6. Format response as Ollama JSON
+### websocket.go - WebSocket Handlers
 
-### Auth (auth.go)
+Routes:
+- `WS /v1/claude-stream` - Interactive Claude session (stream-json in/out)
+- `WS /v1/shell` - PTY shell (xterm.js compatible)
+- `GET /v1/sessions` - List resumable sessions
 
-JWT authentication middleware.
+Session storage: `~/.claude/projects/<cwd-path>/*.jsonl`
 
-**Functions**:
-- `AuthMiddleware(secret, handler)` - wraps handler, validates Bearer token
-- `ValidateToken(token, secret)` - parse and verify JWT
-- `GenerateToken(secret, expiry, email)` - create signed JWT
-- `GenerateSecret(bytes)` - cryptographic random secret
+### claude.go - CLI Wrapper
 
-**Token Claims**: exp (expiry), iat (issued at), email (optional)
+Methods:
+- `Run(ctx, prompt, opts)` - Sync execution, returns string
+- `Stream(ctx, prompt, opts)` - Streaming, returns io.ReadCloser
+- `StreamJSON(ctx, prompt, opts)` - Raw stream-json output
 
-**Behavior**: Empty secret disables auth (middleware passes through).
+Each call creates temp dir, cleaned on close via `cmdReader.Close()`.
 
-### ClaudeRunner (claude.go)
+### auth.go - JWT Middleware
 
-Wraps Claude Code CLI execution.
+- Validates `Authorization: Bearer <token>` header
+- HMAC-SHA256 signing with `JWT_SECRET`
+- Empty secret disables auth (passes all requests)
 
-**Methods**:
-- `Run(ctx, prompt)` - execute and return full output
-- `Stream(ctx, prompt)` - execute and return streaming reader
+### config.go - Environment Loading
 
-**CLI Invocation**:
+Loads from environment or `.env` file via godotenv.
+
+### cmd/jwt/ - Token Generator CLI
+
+```sh
+./tmp/jwt secret           # Generate 64-byte base64 secret
+./tmp/jwt token <secret>   # Generate 1-year token
+./tmp/jwt token -e 24h     # Custom expiry
 ```
-claude --print -p "prompt"
-```
-
-**Streaming**:
-- Creates exec.Cmd with StdoutPipe
-- Returns cmdReader (io.ReadCloser wrapper)
-- cmdReader.Close() waits for command, cleans temp dir
-
-### Config (config.go)
-
-Environment variable loading via dotenv.
-
-**Variables**: ADDRESS, CLAUDE_PATH, CLAUDE_TIMEOUT, CLAUDE_WORKING_DIR, JWT_SECRET
-
-### JWT CLI (cmd/jwt/main.go)
-
-Standalone tool for secret and token generation.
-
-**Commands**:
-- `jwt secret [-b N]` - generate N-byte secret (default 64)
-- `jwt token [-e DURATION] [-m EMAIL] [SECRET]` - generate token
-
-Secret can be passed as argument or via JWT_SECRET env var.
 
 ## Data Flow
 
-### Streaming Chat
+### Streaming (Ollama)
 
 ```
-POST /api/chat (stream:true)
-    ↓
-handleChat() → buildPrompt(messages)
-    ↓
-claude.Stream(ctx, prompt)
-    ↓
-exec.Cmd.StdoutPipe()
-    ↓
-scanChunks() → ChatResponse{done:false}
-    ↓
-Write NDJSON + Flush
-    ↓
-ChatResponse{done:true}
+Request → buildPrompt(messages) → ClaudeRunner.Stream()
+                                        │
+                                        ▼
+                               exec.Cmd.StdoutPipe()
+                                        │
+                                        ▼
+                               scanChunks (split on .!?\n)
+                                        │
+                                        ▼
+                               NDJSON lines + Flush
 ```
 
-### Sync Chat
+### Streaming (OpenAI)
 
+Same as Ollama but output formatted as SSE:
 ```
-POST /api/chat (stream:false)
-    ↓
-claude.Run(ctx, prompt)
-    ↓
-exec.Cmd.Output()
-    ↓
-ChatResponse{done:true}
+data: {"choices":[{"delta":{"content":"..."}}]}
+data: [DONE]
 ```
 
-## Streaming Protocol
+### WebSocket (claude-stream)
 
-NDJSON (newline-delimited JSON):
-```json
-{"model":"claude-code","message":{"role":"assistant","content":"Hello"},"done":false}
-{"model":"claude-code","message":{"role":"assistant","content":""},"done":true}
+```
+Client                          Server
+   │                               │
+   │──── text message ────────────→│
+   │                               │─→ stdin of claude --print --input-format stream-json
+   │                               │
+   │←── NDJSON lines ─────────────│←─ stdout (stream-json)
+   │                               │
 ```
 
-**Chunking** (scanChunks):
-- Split on: `.` `!` `?` `\n`
-- Flush after each chunk
-- Final empty chunk with done:true
+Resume with `?session=<id>` passes `--resume <id>` to CLI.
+
+### WebSocket (shell)
+
+```
+Client                          Server
+   │                               │
+   │──── keystrokes ──────────────→│─→ PTY stdin
+   │←── terminal output ──────────│←─ PTY stdout
+   │                               │
+   │──── {"cols":80,"rows":24} ───→│─→ pty.Setsize()
+```
 
 ## Error Handling
 
-- Invalid JSON → 400 Bad Request
-- Missing fields → 400 Bad Request
-- Claude CLI error → 500 Internal Server Error
-- Context canceled → connection closed
+| Scenario | Response |
+|----------|----------|
+| Invalid JSON | 400 `{"error":"invalid json: ..."}` |
+| Missing fields | 400 `{"error":"messages required"}` |
+| Auth failure | 401 `{"error":"invalid token"}` |
+| Claude CLI error | 500 with stderr message |
+| Context canceled | Connection closed |
 
-**Error Format**:
+OpenAI format uses nested error object:
 ```json
-{"error": "message"}
+{"error":{"message":"...","type":"server_error","code":"server_error"}}
 ```
+
+## Concurrency
+
+- Each HTTP request runs independent Claude subprocess
+- WebSocket sessions maintain single long-lived subprocess
+- Temp directories isolated per request/session
+- Graceful shutdown: 30s timeout for HTTP, active processes killed

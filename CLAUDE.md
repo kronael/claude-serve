@@ -33,8 +33,8 @@ Run single test: `go test -v -run TestName ./...`
 
 ## Key Patterns
 
-**Streaming**: `exec.Cmd.StdoutPipe()` with `scanChunks` splitter in server.go:622.
-Splits on `.` `!` `?` `\n` for natural streaming.
+**Streaming**: `exec.Cmd.StdoutPipe()` with `scanChunks()` splitter.
+Splits on `.` `!` `?` `\n` for natural chunk boundaries.
 
 **Context**: All handlers pass request context to ClaudeRunner for cancellation.
 

@@ -1,11 +1,15 @@
 # claude-serve
 
-Go HTTP server wrapping Claude Code CLI as Ollama and OpenAI compatible API.
+HTTP server exposing [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code)
+via Ollama and OpenAI compatible APIs.
+
+**Use case**: Run Claude Code as a local API for IDE integrations, scripts,
+or tools expecting Ollama/OpenAI endpoints.
 
 ## Requirements
 
 - Go 1.23+
-- Claude Code CLI installed and authenticated
+- [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) installed and authenticated
 
 ## Quick Start
 
@@ -14,7 +18,13 @@ make build
 ./tmp/main
 ```
 
-Server runs at http://127.0.0.1:11435
+Server runs at http://localhost:11435
+
+Test:
+```sh
+curl -X POST http://localhost:11435/api/chat \
+  -d '{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}'
+```
 
 ## Configuration
 
@@ -22,26 +32,19 @@ Environment variables or `.env` file:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ADDRESS` | `127.0.0.1:11435` | Server address |
+| `ADDRESS` | `127.0.0.1:11435` | Server bind address |
 | `CLAUDE_PATH` | `claude` | Path to Claude CLI |
 | `CLAUDE_TIMEOUT` | `5m` | Request timeout |
-| `CLAUDE_WORKING_DIR` | `/tmp` | Working directory |
+| `CLAUDE_WORKING_DIR` | `/tmp` | Temp directory |
 | `JWT_SECRET` | (empty) | JWT secret (empty = no auth) |
 
-## Examples
+## Authentication
 
 ```sh
-./examples/ollama server.go              # review code
-./examples/openai main.go                # explain code
-./examples/generate 'http server in go'  # generate code
-./examples/websocket                     # interactive session
-./examples/auth                          # setup jwt auth
-```
-
-With authentication:
-```sh
-export JWT_TOKEN=$(./tmp/jwt token $JWT_SECRET)
-./examples/ollama server.go
+./examples/auth
+# Output:
+# JWT_SECRET=<secret>           # Add to .env, restart server
+# export JWT_TOKEN=<token>      # Use in requests
 ```
 
 ## API
@@ -56,6 +59,12 @@ curl -X POST http://localhost:11435/api/generate \
   -d '{"model":"claude-code","prompt":"hello"}'
 ```
 
+Response (streaming NDJSON):
+```json
+{"model":"claude-code","message":{"role":"assistant","content":"Hi"},"done":false}
+{"model":"claude-code","message":{"role":"assistant","content":""},"done":true}
+```
+
 ### OpenAI (`/v1/*`)
 
 ```sh
@@ -64,25 +73,54 @@ curl -X POST http://localhost:11435/v1/chat/completions \
   -d '{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}'
 ```
 
+Response (streaming SSE):
+```
+data: {"id":"...","choices":[{"delta":{"content":"Hi"}}]}
+data: [DONE]
+```
+
 ### WebSocket
 
 ```sh
-curl http://localhost:11435/v1/sessions
-websocat ws://localhost:11435/v1/claude-stream
-websocat ws://localhost:11435/v1/shell
+curl http://localhost:11435/v1/sessions                    # List sessions
+websocat ws://localhost:11435/v1/claude-stream             # Interactive
+websocat 'ws://localhost:11435/v1/claude-stream?session=ID' # Resume
+websocat ws://localhost:11435/v1/shell                     # PTY shell
 ```
 
-### Options
+Shell resize: `{"cols":80,"rows":24}`
 
-All endpoints accept: `stream`, `tools`, `allowed_tools`, `disallowed_tools`,
-`permission_mode`, `raw_output`. See Claude CLI docs for values.
+### Request Options
 
-### Documentation
+| Field | Description |
+|-------|-------------|
+| `stream` | `true` (default) or `false` |
+| `tools` | `all`, `none`, `mcp` |
+| `allowed_tools` | Comma-separated tool names |
+| `disallowed_tools` | Comma-separated tool names |
+| `permission_mode` | `default` or `bypassPermissions` |
+| `raw_output` | Return raw stream-json from CLI |
+
+### Errors
+
+Ollama: `{"error":"message"}`
+OpenAI: `{"error":{"message":"...","type":"...","code":"..."}}`
+
+## Examples
 
 ```sh
-curl http://localhost:11435/openapi.json   # OpenAPI spec
-open http://localhost:11435/docs/          # Swagger UI
+./examples/ollama server.go              # Review code
+./examples/openai main.go                # Explain code
+./examples/generate 'http server in go'  # Generate code
+./examples/websocket                     # Interactive session
+./examples/auth                          # Setup JWT
 ```
+
+## Security
+
+- Shell endpoint provides full system access
+- Enable `JWT_SECRET` in production
+- Use reverse proxy with TLS for remote access
 
 ## Development
 
