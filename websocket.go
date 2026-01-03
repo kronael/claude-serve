@@ -98,7 +98,7 @@ func (server *Server) handleSessions(writer http.ResponseWriter, request *http.R
 }
 
 func (server *Server) handleActiveSessions(writer http.ResponseWriter, request *http.Request) {
-	var active []string
+	active := []string{}
 	server.sessions.Range(func(key, _ any) bool {
 		active = append(active, key.(string))
 		return true

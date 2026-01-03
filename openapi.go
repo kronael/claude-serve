@@ -141,15 +141,29 @@ const openapiSpec = `{
         }
       }
     },
+    "/v1/active": {
+      "get": {
+        "tags": ["Claude Code"],
+        "summary": "List active sessions",
+        "description": "List currently active WebSocket sessions.",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {
+            "description": "List of active session IDs",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ActiveSessionsResponse"}}}
+          }
+        }
+      }
+    },
     "/v1/claude-stream": {
       "get": {
         "tags": ["Claude Code"],
         "summary": "Claude streaming (WebSocket)",
-        "description": "WebSocket endpoint for Claude Code streaming. Send JSON messages, receive stream-json output. Use ?session=<id> to resume a session.",
+        "description": "WebSocket endpoint for Claude Code streaming. Send JSON messages, receive stream-json output. Use ?resume=<id> to resume a session.",
         "security": [{"bearerAuth": []}],
         "parameters": [
           {
-            "name": "session",
+            "name": "resume",
             "in": "query",
             "description": "Session ID to resume",
             "schema": {"type": "string"}
@@ -392,10 +406,20 @@ const openapiSpec = `{
               "type": "object",
               "properties": {
                 "id": {"type": "string"},
-                "created_at": {"type": "string", "format": "date-time"},
-                "last_active": {"type": "string", "format": "date-time"}
+                "modified_at": {"type": "string", "format": "date-time"},
+                "size": {"type": "integer"}
               }
             }
+          }
+        }
+      },
+      "ActiveSessionsResponse": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "List of active session IDs"
           }
         }
       },

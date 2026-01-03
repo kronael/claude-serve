@@ -100,8 +100,9 @@ data: [DONE]
 
 ```sh
 curl http://localhost:11435/v1/sessions                     # List sessions
+curl http://localhost:11435/v1/active                       # Live sessions
 websocat ws://localhost:11435/v1/claude-stream              # Interactive
-websocat 'ws://localhost:11435/v1/claude-stream?session=ID' # Resume
+websocat 'ws://localhost:11435/v1/claude-stream?resume=ID'  # Resume
 websocat ws://localhost:11435/v1/shell                      # PTY shell
 ```
 

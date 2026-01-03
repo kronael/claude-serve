@@ -317,6 +317,31 @@ func TestSessionsEndpoint(t *testing.T) {
 	}
 }
 
+func TestActiveSessionsEndpoint(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("GET", "/v1/active", nil)
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d", rec.Code)
+	}
+
+	var resp struct {
+		Active []string `json:"active"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	// Active may be empty, but must be array not null
+	if resp.Active == nil {
+		t.Error("expected active array, got nil")
+	}
+}
+
 func TestTagsEndpoint_HasHaiku(t *testing.T) {
 	server := newTestServer()
 

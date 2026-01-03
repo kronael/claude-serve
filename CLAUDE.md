@@ -58,7 +58,7 @@ production restricts to same-host. WebSocket uses same origin check.
 
 **Ollama** (`/api/*`): chat, generate, tags, version
 **OpenAI** (`/v1/*`): chat/completions (SSE streaming), models
-**Claude Code**: sessions, claude-stream (WS), shell (WS with PTY),
+**Claude Code**: sessions, active, claude-stream (WS ?resume=ID), shell (WS),
   session files (WebDAV at `/v1/sessions/{id}/files/`)
 **Docs**: `/docs/` (Swagger UI), `/openapi.json`
 
