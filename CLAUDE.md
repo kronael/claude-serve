@@ -21,8 +21,8 @@ cmd/jwt/       # CLI tool for generating secrets and tokens
 ## Development
 
 ```sh
-make build     # Debug binary → ./main, ./jwt
-make release   # Stripped binary → ./tmp/
+make build     # Debug binary → ./tmp/
+make release   # Stripped binary → ./main, ./jwt
 make test      # Fast unit tests (-short)
 make smoke     # All tests including e2e
 make lint      # go vet + staticcheck

@@ -1,12 +1,12 @@
 .PHONY: build release test smoke lint clean run fmt deps
 
 build:
-	go build -o main .
-	go build -o jwt ./cmd/jwt
+	go build -o ./tmp/main .
+	go build -o ./tmp/jwt ./cmd/jwt
 
 release:
-	go build -ldflags="-s -w" -o ./tmp/main .
-	go build -ldflags="-s -w" -o ./tmp/jwt ./cmd/jwt
+	go build -ldflags="-s -w" -o main .
+	go build -ldflags="-s -w" -o jwt ./cmd/jwt
 
 test:
 	go test -short -v ./...
@@ -23,7 +23,7 @@ clean:
 	rm -rf ./log/*
 
 run: build
-	./main
+	./tmp/main
 
 fmt:
 	go fmt ./...

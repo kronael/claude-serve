@@ -15,7 +15,7 @@ or tools expecting Ollama/OpenAI endpoints.
 
 ```sh
 make build
-./main
+./tmp/main
 ```
 
 Server runs at http://localhost:11435
