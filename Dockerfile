@@ -1,12 +1,12 @@
-FROM golang:1.23-alpine AS builder
+FROM golang:1.24-alpine AS builder
+RUN apk add --no-cache make
 
 WORKDIR /build
-COPY go.mod go.sum ./
+COPY go.mod go.sum Makefile ./
 RUN go mod download
 COPY *.go ./
 COPY cmd/ cmd/
-RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o claude-serve .
-RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o jwt ./cmd/jwt
+RUN CGO_ENABLED=0 make release
 
 FROM node:22-alpine
 
@@ -14,7 +14,7 @@ FROM node:22-alpine
 RUN npm install -g @anthropic-ai/claude-code
 
 # Copy binaries from builder
-COPY --from=builder /build/claude-serve /usr/local/bin/
+COPY --from=builder /build/main /usr/local/bin/claude-serve
 COPY --from=builder /build/jwt /usr/local/bin/
 
 # Create non-root user

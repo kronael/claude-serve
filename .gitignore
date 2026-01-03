@@ -1,7 +1,6 @@
 tmp/
 log/
 *.log
-claude-serve
-*.pid
 main
 jwt
+*.pid
