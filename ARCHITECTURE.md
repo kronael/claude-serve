@@ -72,12 +72,12 @@ Each call creates temp dir, cleaned on close via `cmdReader.Close()`.
 
 Loads from environment or `.env` file via godotenv.
 
-### cmd/jwt/ - Token Generator CLI
+### JWT Subcommand
 
 ```sh
-./jwt secret           # Generate 64-byte base64 secret
-./jwt token <secret>   # Generate 1-year token
-./jwt token -e 24h     # Custom expiry
+./main jwt secret           # Generate 64-byte base64 secret
+./main jwt token <secret>   # Generate 1-year token
+./main jwt token -e 24h     # Custom expiry
 ```
 
 ## Data Flow

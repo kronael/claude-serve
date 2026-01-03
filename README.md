@@ -54,9 +54,10 @@ Environment variables or `.env` file:
 ## Authentication
 
 ```sh
-./examples/auth
-# JWT_SECRET=<secret>           # Add to .env, restart server
-# export JWT_TOKEN=<token>      # Use in requests
+claude-serve jwt secret           # Generate secret
+claude-serve jwt token <secret>   # Generate token
+# JWT_SECRET=<secret>             # Add to .env, restart server
+# export JWT_TOKEN=<token>        # Use in requests
 ```
 
 When `JWT_SECRET` is set (production mode):
@@ -151,7 +152,6 @@ OpenAI: `{"error":{"message":"...","type":"...","code":"..."}}`
 ./examples/openai main.go                # Explain code
 ./examples/generate 'http server in go'  # Generate code
 ./examples/websocket                     # Interactive session
-./examples/auth                          # Setup JWT
 ```
 
 ## Security

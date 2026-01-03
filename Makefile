@@ -2,15 +2,12 @@
 
 build:
 	go build -o ./tmp/main .
-	go build -o ./tmp/jwt ./cmd/jwt
 
 release:
 	go build -ldflags="-s -w" -o main .
-	go build -ldflags="-s -w" -o jwt ./cmd/jwt
 
 install: release
 	install -m 755 main $(DESTDIR)/usr/local/bin/claude-serve
-	install -m 755 jwt $(DESTDIR)/usr/local/bin/claude-serve-jwt
 
 test:
 	go test -short -v ./...

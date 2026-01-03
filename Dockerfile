@@ -5,7 +5,6 @@ WORKDIR /build
 COPY go.mod go.sum Makefile ./
 RUN go mod download
 COPY *.go ./
-COPY cmd/ cmd/
 RUN CGO_ENABLED=0 make release
 
 FROM node:22-alpine
@@ -13,9 +12,8 @@ FROM node:22-alpine
 # Install Claude Code CLI
 RUN npm install -g @anthropic-ai/claude-code
 
-# Copy binaries from builder
+# Copy binary from builder
 COPY --from=builder /build/main /usr/local/bin/claude-serve
-COPY --from=builder /build/jwt /usr/local/bin/
 
 # Create non-root user
 RUN adduser -D -h /home/claude claude

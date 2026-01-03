@@ -9,20 +9,20 @@ Go HTTP server wrapping Claude Code CLI as Ollama and OpenAI compatible API.
 ## Structure
 
 ```
-main.go        # Entry, signal handling, graceful shutdown (30s)
+main.go        # Entry, signal handling, jwt subcommand
 server.go      # HTTP handlers, Ollama + OpenAI API routes
 websocket.go   # WebSocket handlers: claude-stream, shell, sessions
 claude.go      # CLI wrapper, cmdReader for streaming
 config.go      # Env loading via dotenv
 auth.go        # JWT authentication middleware
-cmd/jwt/       # CLI tool for generating secrets and tokens
 ```
 
 ## Development
 
 ```sh
-make build     # Debug binary → ./tmp/
-make release   # Stripped binary → ./main, ./jwt
+make build     # Debug binary → ./tmp/main
+make release   # Stripped binary → ./main
+make install   # Install as /usr/local/bin/claude-serve
 make test      # Fast unit tests (-short)
 make smoke     # All tests including e2e
 make lint      # go vet + staticcheck

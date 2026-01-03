@@ -1,6 +1,5 @@
 tmp/
 log/
 *.log
-main
-jwt
+/main
 *.pid
