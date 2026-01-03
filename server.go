@@ -28,8 +28,37 @@ func NewServer(cfg *Config, claude *ClaudeRunner) *Server {
 		mux:    http.NewServeMux(),
 	}
 	s.routes()
-	s.handler = AuthMiddleware(cfg.JWTSecret, s.mux)
+	s.handler = CORSMiddleware(cfg, AuthMiddleware(cfg.JWTSecret, s.mux))
 	return s
+}
+
+func CORSMiddleware(cfg *Config, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// In dev mode (no auth), allow all origins
+		// In production, allow same-host origins
+		allowed := cfg.JWTSecret == "" || strings.Contains(origin, r.Host)
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
+
+		// Handle preflight
+		if r.Method == "OPTIONS" {
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Max-Age", "86400")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) Addr() string {
