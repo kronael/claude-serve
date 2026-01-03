@@ -23,7 +23,7 @@ clean:
 	rm -rf ./log/*
 
 run: build
-	./tmp/main
+	./main
 
 fmt:
 	go fmt ./...

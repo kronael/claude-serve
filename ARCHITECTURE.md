@@ -42,6 +42,8 @@ Routes:
 - `WS /v1/claude-stream` - Interactive Claude session (stream-json in/out)
 - `WS /v1/shell` - PTY shell (xterm.js compatible)
 - `GET /v1/sessions` - List resumable sessions
+- `GET /v1/active` - List active WebSocket sessions
+- `* /v1/sessions/{id}/files/` - WebDAV file access (active sessions only)
 
 Session storage: `~/.claude/projects/<cwd-path>/*.jsonl`
 
@@ -73,9 +75,9 @@ Loads from environment or `.env` file via godotenv.
 ### cmd/jwt/ - Token Generator CLI
 
 ```sh
-./tmp/jwt secret           # Generate 64-byte base64 secret
-./tmp/jwt token <secret>   # Generate 1-year token
-./tmp/jwt token -e 24h     # Custom expiry
+./jwt secret           # Generate 64-byte base64 secret
+./jwt token <secret>   # Generate 1-year token
+./jwt token -e 24h     # Custom expiry
 ```
 
 ## Data Flow
@@ -115,7 +117,7 @@ Client                          Server
    │                               │
 ```
 
-Resume with `?session=<id>` passes `--resume <id>` to CLI.
+Resume with `?resume=<id>` passes `--resume <id>` to CLI.
 
 ### WebSocket (shell)
 
