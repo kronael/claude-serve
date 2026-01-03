@@ -10,20 +10,16 @@ type Config struct {
 	ClaudePath string
 	Timeout    time.Duration
 	WorkingDir string
+	JWTSecret  string
 }
 
-func DefaultConfig() *Config {
-	return &Config{
+func LoadConfigFromEnv() *Config {
+	cfg := &Config{
 		Address:    "127.0.0.1:11435",
 		ClaudePath: "claude",
 		Timeout:    5 * time.Minute,
 		WorkingDir: "/tmp",
 	}
-}
-
-func LoadConfigFromEnv() *Config {
-	cfg := DefaultConfig()
-
 	if v := os.Getenv("ADDRESS"); v != "" {
 		cfg.Address = v
 	}
@@ -38,6 +34,6 @@ func LoadConfigFromEnv() *Config {
 	if v := os.Getenv("CLAUDE_WORKING_DIR"); v != "" {
 		cfg.WorkingDir = v
 	}
-
+	cfg.JWTSecret = os.Getenv("JWT_SECRET")
 	return cfg
 }

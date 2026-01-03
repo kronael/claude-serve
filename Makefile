@@ -2,9 +2,11 @@
 
 build:
 	go build -o ./tmp/main .
+	go build -o ./tmp/jwt ./cmd/jwt
 
 release:
 	go build -ldflags="-s -w" -o ./tmp/main .
+	go build -ldflags="-s -w" -o ./tmp/jwt ./cmd/jwt
 
 test:
 	go test -short -v ./...

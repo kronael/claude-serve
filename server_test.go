@@ -1,6 +1,13 @@
 // Unit tests for server handlers.
 // Tests HTTP routing, request parsing, response formatting.
 // Does not test actual Claude CLI execution (see e2e tests).
+//
+// Additional test cases:
+//   - buildRunOptions returns nil when all fields empty
+//   - buildRunOptions returns RunOptions with all fields set
+//   - ToolOptions embedded struct works in ChatRequest JSON parsing
+//   - ToolOptions embedded struct works in GenerateRequest JSON parsing
+//   - ToolOptions embedded struct works in V1ChatRequest JSON parsing
 
 package main
 
@@ -337,6 +344,164 @@ func TestTagsEndpoint_HasHaiku(t *testing.T) {
 	}
 	if !found {
 		t.Error("expected claude-code:haiku model in tags")
+	}
+}
+
+func TestBuildRunOptions_AllEmpty(t *testing.T) {
+	server := newTestServer()
+
+	opts := server.buildRunOptions(ToolOptions{})
+	if opts != nil {
+		t.Error("expected nil when all fields empty")
+	}
+}
+
+func TestBuildRunOptions_WithValues(t *testing.T) {
+	server := newTestServer()
+
+	opts := server.buildRunOptions(ToolOptions{
+		Tools:           "all",
+		AllowedTools:    "Read,Write",
+		DisallowedTools: "Bash",
+		PermissionMode:  "bypassPermissions",
+	})
+	if opts == nil {
+		t.Fatal("expected non-nil RunOptions")
+	}
+	if opts.Tools != "all" {
+		t.Errorf("expected Tools=all, got %s", opts.Tools)
+	}
+	if opts.AllowedTools != "Read,Write" {
+		t.Errorf("expected AllowedTools=Read,Write, got %s", opts.AllowedTools)
+	}
+	if opts.DisallowedTools != "Bash" {
+		t.Errorf("expected DisallowedTools=Bash, got %s", opts.DisallowedTools)
+	}
+	if opts.PermissionMode != "bypassPermissions" {
+		t.Errorf("expected PermissionMode=bypassPermissions, got %s", opts.PermissionMode)
+	}
+}
+
+func TestBuildRunOptions_PartialValues(t *testing.T) {
+	server := newTestServer()
+
+	// Only tools set
+	opts := server.buildRunOptions(ToolOptions{Tools: "computer"})
+	if opts == nil {
+		t.Fatal("expected non-nil RunOptions when tools set")
+	}
+	if opts.Tools != "computer" {
+		t.Errorf("expected Tools=computer, got %s", opts.Tools)
+	}
+
+	// Only permission_mode set
+	opts = server.buildRunOptions(ToolOptions{PermissionMode: "auto"})
+	if opts == nil {
+		t.Fatal("expected non-nil RunOptions when permission_mode set")
+	}
+	if opts.PermissionMode != "auto" {
+		t.Errorf("expected PermissionMode=auto, got %s", opts.PermissionMode)
+	}
+}
+
+func TestToolOptions_ChatRequest_JSONParsing(t *testing.T) {
+	body := `{
+		"model": "claude-code",
+		"messages": [{"role": "user", "content": "test"}],
+		"tools": "all",
+		"allowed_tools": "Read,Write",
+		"disallowed_tools": "Bash",
+		"permission_mode": "bypassPermissions",
+		"raw_output": true
+	}`
+
+	var req ChatRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+
+	if req.Tools != "all" {
+		t.Errorf("expected Tools=all, got %s", req.Tools)
+	}
+	if req.AllowedTools != "Read,Write" {
+		t.Errorf("expected AllowedTools=Read,Write, got %s", req.AllowedTools)
+	}
+	if req.DisallowedTools != "Bash" {
+		t.Errorf("expected DisallowedTools=Bash, got %s", req.DisallowedTools)
+	}
+	if req.PermissionMode != "bypassPermissions" {
+		t.Errorf("expected PermissionMode=bypassPermissions, got %s", req.PermissionMode)
+	}
+	if !req.RawOutput {
+		t.Error("expected RawOutput=true")
+	}
+}
+
+func TestToolOptions_GenerateRequest_JSONParsing(t *testing.T) {
+	body := `{
+		"model": "claude-code",
+		"prompt": "test",
+		"tools": "computer"
+	}`
+
+	var req GenerateRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+
+	if req.Tools != "computer" {
+		t.Errorf("expected Tools=computer, got %s", req.Tools)
+	}
+}
+
+func TestToolOptions_V1ChatRequest_JSONParsing(t *testing.T) {
+	body := `{
+		"model": "claude-code",
+		"messages": [{"role": "user", "content": "test"}],
+		"permission_mode": "auto"
+	}`
+
+	var req V1ChatRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+
+	if req.PermissionMode != "auto" {
+		t.Errorf("expected PermissionMode=auto, got %s", req.PermissionMode)
+	}
+}
+
+func TestOpenAPIEndpoint(t *testing.T) {
+	server := newTestServer()
+
+	req := httptest.NewRequest("GET", "/openapi.json", nil)
+	rec := httptest.NewRecorder()
+
+	server.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d", rec.Code)
+	}
+
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Errorf("expected application/json, got %s", ct)
+	}
+
+	var spec map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &spec); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+
+	if spec["openapi"] != "3.0.3" {
+		t.Errorf("expected openapi 3.0.3, got %v", spec["openapi"])
+	}
+
+	info, ok := spec["info"].(map[string]any)
+	if !ok {
+		t.Fatal("expected info object")
+	}
+	if info["title"] != "claude-serve API" {
+		t.Errorf("expected title 'claude-serve API', got %v", info["title"])
 	}
 }
 

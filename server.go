@@ -9,12 +9,15 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/swaggest/swgui/v5emb"
 )
 
 type Server struct {
-	cfg    *Config
-	claude *ClaudeRunner
-	mux    *http.ServeMux
+	cfg     *Config
+	claude  *ClaudeRunner
+	mux     *http.ServeMux
+	handler http.Handler
 }
 
 func NewServer(cfg *Config, claude *ClaudeRunner) *Server {
@@ -24,6 +27,7 @@ func NewServer(cfg *Config, claude *ClaudeRunner) *Server {
 		mux:    http.NewServeMux(),
 	}
 	s.routes()
+	s.handler = AuthMiddleware(cfg.JWTSecret, s.mux)
 	return s
 }
 
@@ -32,7 +36,7 @@ func (s *Server) Addr() string {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mux.ServeHTTP(w, r)
+	s.handler.ServeHTTP(w, r)
 }
 
 func (s *Server) routes() {
@@ -53,12 +57,30 @@ func (s *Server) routes() {
 
 	// Health
 	s.mux.HandleFunc("GET /health", s.handleHealth)
+
+	// Docs
+	s.mux.HandleFunc("GET /openapi.json", s.handleOpenAPI)
+	s.mux.Handle("GET /docs/", v5emb.New("claude-serve", "/openapi.json", "/docs/"))
+	s.mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/docs/", http.StatusMovedPermanently)
+	})
+}
+
+// ToolOptions are Claude CLI tool configuration options.
+// Embedded in request types to avoid duplication.
+type ToolOptions struct {
+	RawOutput       bool   `json:"raw_output,omitempty"`
+	Tools           string `json:"tools,omitempty"`
+	AllowedTools    string `json:"allowed_tools,omitempty"`
+	DisallowedTools string `json:"disallowed_tools,omitempty"`
+	PermissionMode  string `json:"permission_mode,omitempty"`
 }
 
 type ChatRequest struct {
 	Model    string    `json:"model"`
 	Messages []Message `json:"messages"`
 	Stream   *bool     `json:"stream"`
+	ToolOptions
 }
 
 type Message struct {
@@ -77,6 +99,7 @@ type GenerateRequest struct {
 	Model  string `json:"model"`
 	Prompt string `json:"prompt"`
 	Stream *bool  `json:"stream"`
+	ToolOptions
 }
 
 type GenerateResponse struct {
@@ -110,6 +133,7 @@ type V1ChatRequest struct {
 	Model    string    `json:"model"`
 	Messages []Message `json:"messages"`
 	Stream   *bool     `json:"stream"`
+	ToolOptions
 }
 
 type V1ChatResponse struct {
@@ -174,6 +198,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prompt := s.buildPrompt(req.Messages)
+	opts := s.buildRunOptions(req.ToolOptions)
 
 	stream := true
 	if req.Stream != nil {
@@ -181,10 +206,24 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	if stream {
-		s.streamChat(ctx, w, req.Model, prompt)
+	if req.RawOutput {
+		s.streamRaw(ctx, w, prompt, opts)
+	} else if stream {
+		s.streamChat(ctx, w, req.Model, prompt, opts)
 	} else {
-		s.syncChat(ctx, w, req.Model, prompt)
+		s.syncChat(ctx, w, req.Model, prompt, opts)
+	}
+}
+
+func (s *Server) buildRunOptions(t ToolOptions) *RunOptions {
+	if t.Tools == "" && t.AllowedTools == "" && t.DisallowedTools == "" && t.PermissionMode == "" {
+		return nil
+	}
+	return &RunOptions{
+		Tools:           t.Tools,
+		AllowedTools:    t.AllowedTools,
+		DisallowedTools: t.DisallowedTools,
+		PermissionMode:  t.PermissionMode,
 	}
 }
 
@@ -204,14 +243,44 @@ func (s *Server) buildPrompt(messages []Message) string {
 	return sb.String()
 }
 
-func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, model, prompt string) {
+func (s *Server) streamRaw(ctx context.Context, w http.ResponseWriter, prompt string, opts *RunOptions) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		s.writeError(w, http.StatusInternalServerError, "streaming not supported")
 		return
 	}
 
-	reader, err := s.claude.Stream(ctx, prompt)
+	reader, err := s.claude.StreamJSON(ctx, prompt, opts)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer reader.Close()
+
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Transfer-Encoding", "chunked")
+
+	buf := make([]byte, 4096)
+	for {
+		n, err := reader.Read(buf)
+		if n > 0 {
+			w.Write(buf[:n])
+			flusher.Flush()
+		}
+		if err != nil {
+			break
+		}
+	}
+}
+
+func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, model, prompt string, opts *RunOptions) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		s.writeError(w, http.StatusInternalServerError, "streaming not supported")
+		return
+	}
+
+	reader, err := s.claude.Stream(ctx, prompt, opts)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -251,8 +320,8 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, model, p
 	flusher.Flush()
 }
 
-func (s *Server) syncChat(ctx context.Context, w http.ResponseWriter, model, prompt string) {
-	output, err := s.claude.Run(ctx, prompt)
+func (s *Server) syncChat(ctx context.Context, w http.ResponseWriter, model, prompt string, opts *RunOptions) {
+	output, err := s.claude.Run(ctx, prompt, opts)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -282,14 +351,79 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	output, err := s.claude.Run(r.Context(), req.Prompt)
+	opts := s.buildRunOptions(req.ToolOptions)
+	ctx := r.Context()
+
+	stream := true
+	if req.Stream != nil {
+		stream = *req.Stream
+	}
+
+	if req.RawOutput {
+		s.streamRaw(ctx, w, req.Prompt, opts)
+	} else if stream {
+		s.streamGenerate(ctx, w, req.Model, req.Prompt, opts)
+	} else {
+		s.syncGenerate(ctx, w, req.Model, req.Prompt, opts)
+	}
+}
+
+func (s *Server) streamGenerate(ctx context.Context, w http.ResponseWriter, model, prompt string, opts *RunOptions) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		s.writeError(w, http.StatusInternalServerError, "streaming not supported")
+		return
+	}
+
+	reader, err := s.claude.Stream(ctx, prompt, opts)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Transfer-Encoding", "chunked")
+	defer reader.Close()
+
+	scanner := bufio.NewScanner(reader)
+	scanner.Split(scanChunks)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
+
+	for scanner.Scan() {
+		chunk := scanner.Text()
+		resp := GenerateResponse{
+			Model:     model,
+			CreatedAt: time.Now(),
+			Response:  chunk,
+			Done:      false,
+		}
+		s.writeJSON(w, resp)
+		flusher.Flush()
+	}
+
+	if err := scanner.Err(); err != nil {
+		log.Printf("scanner error: %v", err)
+	}
+
+	resp := GenerateResponse{
+		Model:     model,
+		CreatedAt: time.Now(),
+		Response:  "",
+		Done:      true,
+	}
+	s.writeJSON(w, resp)
+	flusher.Flush()
+}
+
+func (s *Server) syncGenerate(ctx context.Context, w http.ResponseWriter, model, prompt string, opts *RunOptions) {
+	output, err := s.claude.Run(ctx, prompt, opts)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	resp := GenerateResponse{
-		Model:     req.Model,
+		Model:     model,
 		CreatedAt: time.Now(),
 		Response:  output,
 		Done:      true,
@@ -316,7 +450,7 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
-	resp := VersionResponse{Version: "claude-serve 0.1.0"}
+	resp := VersionResponse{Version: "claude-serve 0.2.0"}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		log.Printf("encode response: %v", err)
@@ -327,6 +461,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := w.Write([]byte(`{"status":"ok"}`)); err != nil {
 		log.Printf("write health response: %v", err)
+	}
+}
+
+func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if _, err := w.Write([]byte(openapiSpec)); err != nil {
+		log.Printf("write openapi spec: %v", err)
 	}
 }
 
@@ -345,6 +486,7 @@ func (s *Server) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prompt := s.buildPrompt(req.Messages)
+	opts := s.buildRunOptions(req.ToolOptions)
 	model := req.Model
 	if model == "" {
 		model = "claude-code"
@@ -356,21 +498,23 @@ func (s *Server) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	if stream {
-		s.streamV1Chat(ctx, w, model, prompt)
+	if req.RawOutput {
+		s.streamRaw(ctx, w, prompt, opts)
+	} else if stream {
+		s.streamV1Chat(ctx, w, model, prompt, opts)
 	} else {
-		s.syncV1Chat(ctx, w, model, prompt)
+		s.syncV1Chat(ctx, w, model, prompt, opts)
 	}
 }
 
-func (s *Server) streamV1Chat(ctx context.Context, w http.ResponseWriter, model, prompt string) {
+func (s *Server) streamV1Chat(ctx context.Context, w http.ResponseWriter, model, prompt string, opts *RunOptions) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		s.writeV1Error(w, http.StatusInternalServerError, "server_error", "streaming not supported")
 		return
 	}
 
-	reader, err := s.claude.Stream(ctx, prompt)
+	reader, err := s.claude.Stream(ctx, prompt, opts)
 	if err != nil {
 		s.writeV1Error(w, http.StatusInternalServerError, "server_error", err.Error())
 		return
@@ -442,8 +586,8 @@ func (s *Server) streamV1Chat(ctx context.Context, w http.ResponseWriter, model,
 	flusher.Flush()
 }
 
-func (s *Server) syncV1Chat(ctx context.Context, w http.ResponseWriter, model, prompt string) {
-	output, err := s.claude.Run(ctx, prompt)
+func (s *Server) syncV1Chat(ctx context.Context, w http.ResponseWriter, model, prompt string, opts *RunOptions) {
+	output, err := s.claude.Run(ctx, prompt, opts)
 	if err != nil {
 		s.writeV1Error(w, http.StatusInternalServerError, "server_error", err.Error())
 		return

@@ -3,10 +3,10 @@
 ## Overview
 
 ```
-HTTP Request → Server → ClaudeRunner → Claude CLI → Response
-     ↓            ↓           ↓
-  Ollama      Handler     exec.Cmd
-  Format      Routing     Streaming
+HTTP Request → AuthMiddleware → Server → ClaudeRunner → Claude CLI → Response
+     ↓              ↓             ↓           ↓
+  Ollama         JWT          Handler     exec.Cmd
+  Format       Validate       Routing     Streaming
 ```
 
 ## Components
@@ -28,11 +28,26 @@ HTTP server implementing Ollama API subset.
 - `GET /health` - health check
 
 **Request Flow**:
-1. Parse JSON request body
-2. Validate required fields
-3. Build prompt from messages
-4. Call ClaudeRunner (stream or sync)
-5. Format response as Ollama JSON
+1. AuthMiddleware validates JWT (if JWT_SECRET set)
+2. Parse JSON request body
+3. Validate required fields
+4. Build prompt from messages
+5. Call ClaudeRunner (stream or sync)
+6. Format response as Ollama JSON
+
+### Auth (auth.go)
+
+JWT authentication middleware.
+
+**Functions**:
+- `AuthMiddleware(secret, handler)` - wraps handler, validates Bearer token
+- `ValidateToken(token, secret)` - parse and verify JWT
+- `GenerateToken(secret, expiry, email)` - create signed JWT
+- `GenerateSecret(bytes)` - cryptographic random secret
+
+**Token Claims**: exp (expiry), iat (issued at), email (optional)
+
+**Behavior**: Empty secret disables auth (middleware passes through).
 
 ### ClaudeRunner (claude.go)
 
@@ -56,7 +71,17 @@ claude --print -p "prompt"
 
 Environment variable loading via dotenv.
 
-**Variables**: ADDRESS, CLAUDE_PATH, CLAUDE_TIMEOUT, CLAUDE_WORKING_DIR
+**Variables**: ADDRESS, CLAUDE_PATH, CLAUDE_TIMEOUT, CLAUDE_WORKING_DIR, JWT_SECRET
+
+### JWT CLI (cmd/jwt/main.go)
+
+Standalone tool for secret and token generation.
+
+**Commands**:
+- `jwt secret [-b N]` - generate N-byte secret (default 64)
+- `jwt token [-e DURATION] [-m EMAIL] [SECRET]` - generate token
+
+Secret can be passed as argument or via JWT_SECRET env var.
 
 ## Data Flow
 
