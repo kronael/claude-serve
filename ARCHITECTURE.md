@@ -5,11 +5,11 @@
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                      HTTP Server                             │
-│  ┌──────────────┐   ┌──────────────┐   ┌──────────────────┐ │
-│  │ AuthMiddleware│ → │   Router     │ → │    Handlers      │ │
-│  │  (JWT/HMAC)  │   │              │   │                  │ │
-│  └──────────────┘   └──────────────┘   └────────┬─────────┘ │
-└─────────────────────────────────────────────────┼───────────┘
+│ ┌────────────┐  ┌──────────────┐  ┌────────┐  ┌──────────┐  │
+│ │CORSMiddle- │→ │AuthMiddleware│→ │ Router │→ │ Handlers │  │
+│ │   ware     │  │ (JWT/HMAC)   │  │        │  │          │  │
+│ └────────────┘  └──────────────┘  └────────┘  └────┬─────┘  │
+└────────────────────────────────────────────────────┼────────┘
                                                   │
               ┌───────────────────────────────────┼───────────┐
               │                                   ▼           │
@@ -32,7 +32,9 @@ Routes:
 - `GET /api/tags`, `/api/version` - Ollama metadata
 - `POST /v1/chat/completions` - OpenAI chat (streaming SSE)
 - `GET /v1/models` - OpenAI models
-- `GET /health` - Health check
+- `GET /health` - Health check (verifies Claude CLI availability)
+- `GET /docs/` - Swagger UI
+- `GET /openapi.json` - OpenAPI spec
 
 ### websocket.go - WebSocket Handlers
 
@@ -57,6 +59,12 @@ Each call creates temp dir, cleaned on close via `cmdReader.Close()`.
 - Validates `Authorization: Bearer <token>` header
 - HMAC-SHA256 signing with `JWT_SECRET`
 - Empty secret disables auth (passes all requests)
+
+### server.go - CORS Middleware
+
+- Dev mode (no JWT_SECRET): allows all origins
+- Production mode: allows same-host origins only
+- Handles OPTIONS preflight with 24h cache
 
 ### config.go - Environment Loading
 

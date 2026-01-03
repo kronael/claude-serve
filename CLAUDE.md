@@ -46,11 +46,15 @@ Splits on `.` `!` `?` `\n` for natural chunk boundaries.
 **Auth**: `AuthMiddleware` validates JWT (HS256) when `JWT_SECRET` is set.
 Empty secret disables auth entirely.
 
+**CORS**: `CORSMiddleware` wraps auth. Dev mode allows all origins,
+production restricts to same-host. WebSocket uses same origin check.
+
 ## API Routes
 
 **Ollama** (`/api/*`): chat, generate, tags, version
 **OpenAI** (`/v1/*`): chat/completions (SSE streaming), models
 **Claude Code**: sessions, claude-stream (WS), shell (WS with PTY)
+**Docs**: `/docs/` (Swagger UI), `/openapi.json`
 
 Not implemented: model management, embeddings, keep-alive.
 
