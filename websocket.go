@@ -56,7 +56,10 @@ type SessionInfo struct {
 
 type SessionsResponse struct {
 	Sessions []SessionInfo `json:"sessions"`
-	Active   []string      `json:"active"`
+}
+
+type ActiveSessionsResponse struct {
+	Active []string `json:"active"`
 }
 
 func (server *Server) handleSessions(writer http.ResponseWriter, request *http.Request) {
@@ -90,14 +93,18 @@ func (server *Server) handleSessions(writer http.ResponseWriter, request *http.R
 		return sessions[i].ModifiedAt.After(sessions[j].ModifiedAt)
 	})
 
+	writer.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(writer).Encode(SessionsResponse{Sessions: sessions})
+}
+
+func (server *Server) handleActiveSessions(writer http.ResponseWriter, request *http.Request) {
 	var active []string
 	server.sessions.Range(func(key, _ any) bool {
 		active = append(active, key.(string))
 		return true
 	})
-
 	writer.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(writer).Encode(SessionsResponse{Sessions: sessions, Active: active})
+	json.NewEncoder(writer).Encode(ActiveSessionsResponse{Active: active})
 }
 
 func (server *Server) handleWSStream(writer http.ResponseWriter, request *http.Request) {
@@ -111,7 +118,7 @@ func (server *Server) handleWSStream(writer http.ResponseWriter, request *http.R
 	ctx, cancel := context.WithCancel(request.Context())
 	defer cancel()
 
-	session, err := server.startClaudeSession(ctx, request.URL.Query().Get("session"))
+	session, err := server.startClaudeSession(ctx, request.URL.Query().Get("resume"))
 	if err != nil {
 		server.wsError(conn, "failed to start claude: "+err.Error())
 		return
