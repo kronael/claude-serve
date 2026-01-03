@@ -1,0 +1,26 @@
+#!/bin/bash
+# Setup JWT authentication
+# Run once to generate credentials, then export JWT_TOKEN for other examples
+
+set -e
+JWT_BIN="${JWT_BIN:-./tmp/jwt}"
+
+if [ ! -x "$JWT_BIN" ]; then
+    echo "build jwt first: make build"
+    exit 1
+fi
+
+SECRET=$($JWT_BIN secret)
+TOKEN=$($JWT_BIN token "$SECRET")
+
+cat <<EOF
+# Server: add to .env then restart
+JWT_SECRET=$SECRET
+
+# Client: export token for examples
+export JWT_TOKEN=$TOKEN
+
+# Then use any example:
+#   ./examples/ollama server.go
+#   ./examples/generate 'hello world in python'
+EOF

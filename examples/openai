@@ -1,0 +1,30 @@
+#!/bin/bash
+# Explain code via OpenAI API
+# Pipes a file through Claude Code for explanation
+
+set -e
+URL="${CLAUDE_SERVE_URL:-http://localhost:11435}"
+AUTH="${JWT_TOKEN:+-H \"Authorization: Bearer $JWT_TOKEN\"}"
+
+if [ -z "$1" ]; then
+    echo "usage: ./examples/openai <file>"
+    echo "       cat file.go | ./examples/openai -"
+    exit 1
+fi
+
+if [ "$1" = "-" ]; then
+    CODE=$(cat)
+else
+    CODE=$(cat "$1")
+fi
+
+curl -s "$URL/v1/chat/completions" $AUTH \
+    -H "Content-Type: application/json" \
+    -d "$(jq -n --arg code "$CODE" '{
+        model: "claude-code",
+        stream: false,
+        messages: [{
+            role: "user",
+            content: "Explain what this code does in 2-3 sentences:\n\n\($code)"
+        }]
+    }')" | jq -r '.choices[0].message.content // empty'

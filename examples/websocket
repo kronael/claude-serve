@@ -1,0 +1,27 @@
+#!/bin/bash
+# Interactive Claude Code session via WebSocket
+# Requires: websocat (cargo install websocat)
+
+set -e
+HOST="${CLAUDE_SERVE_HOST:-localhost:11435}"
+
+# Check for websocat
+if ! command -v websocat &>/dev/null; then
+    echo "websocat required: cargo install websocat"
+    exit 1
+fi
+
+# List existing sessions
+echo "sessions:"
+curl -s "http://$HOST/v1/sessions" | jq -r '.sessions[:5][] | "  \(.id) (\(.modified_at))"'
+echo
+
+# Start or resume session
+SESSION="${1:-}"
+if [ -n "$SESSION" ]; then
+    echo "resuming session: $SESSION"
+    exec websocat "ws://$HOST/v1/claude-stream?session=$SESSION"
+else
+    echo "starting new session (ctrl-c to exit)"
+    exec websocat "ws://$HOST/v1/claude-stream"
+fi

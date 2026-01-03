@@ -7,31 +7,41 @@ Go HTTP server wrapping Claude Code CLI as Ollama and OpenAI compatible API.
 - Go 1.23+
 - Claude Code CLI installed and authenticated
 
-## Installation
+## Quick Start
 
 ```sh
 make build
-```
-
-Binary: `./tmp/main`
-
-## Usage
-
-```sh
 ./tmp/main
 ```
 
-Default: http://127.0.0.1:11435
+Server runs at http://127.0.0.1:11435
 
 ## Configuration
 
-Create `.env` file (optional):
+Environment variables or `.env` file:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ADDRESS` | `127.0.0.1:11435` | Server address |
+| `CLAUDE_PATH` | `claude` | Path to Claude CLI |
+| `CLAUDE_TIMEOUT` | `5m` | Request timeout |
+| `CLAUDE_WORKING_DIR` | `/tmp` | Working directory |
+| `JWT_SECRET` | (empty) | JWT secret (empty = no auth) |
+
+## Examples
 
 ```sh
-ADDRESS=127.0.0.1:11435
-CLAUDE_PATH=claude
-CLAUDE_TIMEOUT=5m
-CLAUDE_WORKING_DIR=/tmp
+./examples/ollama server.go              # review code
+./examples/openai main.go                # explain code
+./examples/generate 'http server in go'  # generate code
+./examples/websocket                     # interactive session
+./examples/auth                          # setup jwt auth
+```
+
+With authentication:
+```sh
+export JWT_TOKEN=$(./tmp/jwt token $JWT_SECRET)
+./examples/ollama server.go
 ```
 
 ## API
@@ -39,54 +49,41 @@ CLAUDE_WORKING_DIR=/tmp
 ### Ollama (`/api/*`)
 
 ```sh
-# Chat (streaming by default)
-curl -X POST http://localhost:11435/api/chat \
-  -d '{"model":"claude-code","messages":[{"role":"user","content":"Hello"}]}'
-
-# Chat (sync)
-curl -X POST http://localhost:11435/api/chat \
-  -d '{"model":"claude-code","messages":[...],"stream":false}'
-
-# Generate
-curl -X POST http://localhost:11435/api/generate \
-  -d '{"model":"claude-code","prompt":"Write a haiku"}'
-
-# List models
 curl http://localhost:11435/api/tags
+curl -X POST http://localhost:11435/api/chat \
+  -d '{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}'
+curl -X POST http://localhost:11435/api/generate \
+  -d '{"model":"claude-code","prompt":"hello"}'
 ```
 
 ### OpenAI (`/v1/*`)
 
 ```sh
-# Chat completions (streaming SSE)
-curl -X POST http://localhost:11435/v1/chat/completions \
-  -d '{"model":"claude-code","messages":[{"role":"user","content":"Hello"}]}'
-
-# List models
 curl http://localhost:11435/v1/models
+curl -X POST http://localhost:11435/v1/chat/completions \
+  -d '{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}'
 ```
 
-### Claude Code (`/v1/*`)
+### WebSocket
 
 ```sh
-# List sessions for current working directory
 curl http://localhost:11435/v1/sessions
+websocat ws://localhost:11435/v1/claude-stream
+websocat ws://localhost:11435/v1/shell
 ```
 
-**WebSocket endpoints:**
+### Options
 
-- `ws://localhost:11435/v1/claude-stream` - Claude Code streaming
-  - Query: `?session=<id>` to resume session
-  - Send: JSON messages, receive: stream-json output
-- `ws://localhost:11435/v1/shell` - PTY shell for xterm.js
-  - Resize: `{"cols":80,"rows":24}`
+All endpoints accept: `stream`, `tools`, `allowed_tools`, `disallowed_tools`,
+`permission_mode`, `raw_output`. See Claude CLI docs for values.
 
-### Health
+### Documentation
 
 ```sh
-curl http://localhost:11435/health
+curl http://localhost:11435/openapi.json   # OpenAPI spec
+open http://localhost:11435/docs/          # Swagger UI
 ```
 
 ## Development
 
-See CLAUDE.md for build commands and patterns.
+See CLAUDE.md.
