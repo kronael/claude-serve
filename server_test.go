@@ -530,6 +530,65 @@ func TestOpenAPIEndpoint(t *testing.T) {
 	}
 }
 
+// OpenAI compatibility tests - FlexibleContent and FlexibleString
+
+func TestFlexibleContent_String(t *testing.T) {
+	body := `{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}`
+	var req V1ChatRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if string(req.Messages[0].Content) != "hello" {
+		t.Errorf("expected 'hello', got %q", req.Messages[0].Content)
+	}
+}
+
+func TestFlexibleContent_Array(t *testing.T) {
+	body := `{"model":"claude-code","messages":[{"role":"user","content":[{"type":"text","text":"hello"},{"type":"text","text":"world"}]}]}`
+	var req V1ChatRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	expected := "hello\nworld"
+	if string(req.Messages[0].Content) != expected {
+		t.Errorf("expected %q, got %q", expected, req.Messages[0].Content)
+	}
+}
+
+func TestFlexibleContent_ArraySinglePart(t *testing.T) {
+	body := `{"model":"claude-code","messages":[{"role":"user","content":[{"type":"text","text":"single"}]}]}`
+	var req V1ChatRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if string(req.Messages[0].Content) != "single" {
+		t.Errorf("expected 'single', got %q", req.Messages[0].Content)
+	}
+}
+
+func TestFlexibleString_String(t *testing.T) {
+	body := `{"model":"claude-code","messages":[{"role":"user","content":"hi"}],"tools":"read,write"}`
+	var req V1ChatRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if string(req.Tools) != "read,write" {
+		t.Errorf("expected 'read,write', got %q", req.Tools)
+	}
+}
+
+func TestFlexibleString_Array(t *testing.T) {
+	// OpenAI tools format - array of tool definitions, should be ignored
+	body := `{"model":"claude-code","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"test"}}]}`
+	var req V1ChatRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if string(req.Tools) != "" {
+		t.Errorf("expected empty string for array tools, got %q", req.Tools)
+	}
+}
+
 func newTestServer() *Server {
 	cfg := &Config{
 		Address:    "127.0.0.1:11435",

@@ -1,10 +1,10 @@
 .PHONY: build release install test smoke lint clean run fmt deps image
 
 build:
-	go build -o ./tmp/main .
+	go build -o claude-serve .
 
 release:
-	go build -ldflags="-s -w" -o main .
+	go build -ldflags="-s -w" -o claude-serve .
 
 install: release
 	install -m 755 main $(DESTDIR)/usr/local/bin/claude-serve

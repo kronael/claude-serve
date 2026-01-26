@@ -33,8 +33,8 @@ Run single test: `go test -v -run TestName ./...`
 
 ## Naming
 
-Use descriptive names, not single letters: `server`, `reader`, `request`.
-Exception: small anonymous funcs, loop indices, formulas (`i`, `x`).
+Use descriptive names: `server`, `reader`, `session`.
+Exception: HTTP handlers use `w`, `r` (idiomatic Go), loop indices (`i`, `x`).
 
 ## Key Patterns
 
@@ -44,7 +44,8 @@ Splits on `.` `!` `?` `\n` for natural chunk boundaries.
 **Context**: All handlers pass request context to ClaudeRunner for cancellation.
 
 **Temp dirs**: Each request creates temp dir in CLAUDE_WORKING_DIR, cleaned via
-`cmdReader.Close()`. WebSocket sessions use `claude-ws-*` prefix.
+`cmdReader.Close()`. WebSocket sessions use `claude-ws-*` prefix, cleaned on
+`ClaudeSession.Close()`.
 
 **Error handling**: `ClaudeError` wraps `exec.ExitError` with stderr message.
 
@@ -58,8 +59,7 @@ production restricts to same-host. WebSocket uses same origin check.
 
 **Ollama** (`/api/*`): chat, generate, tags, version
 **OpenAI** (`/v1/*`): chat/completions (SSE streaming), models
-**Claude Code**: sessions, active, claude-stream (WS ?resume=ID), shell (WS),
-  session files (WebDAV at `/v1/sessions/{id}/files/`)
+**Claude Code**: sessions, active, claude-stream (WS ?resume=ID), shell (WS)
 **Docs**: `/docs/` (Swagger UI), `/openapi.json`
 
 Not implemented: model management, embeddings, keep-alive.

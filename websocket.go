@@ -16,36 +16,33 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
-	"golang.org/x/net/webdav"
 )
 
 func newUpgrader(cfg *Config) websocket.Upgrader {
 	return websocket.Upgrader{
-		CheckOrigin: func(request *http.Request) bool {
-			// In dev mode (no auth), allow all origins
+		CheckOrigin: func(r *http.Request) bool {
+			// Dev mode (no auth): allow all origins
 			if cfg.JWTSecret == "" {
 				return true
 			}
-			// In production, validate origin matches host
-			origin := request.Header.Get("Origin")
+			// Production: validate origin matches host
+			origin := r.Header.Get("Origin")
 			if origin == "" {
 				return true // No origin header (non-browser)
 			}
-			host := request.Host
-			return strings.Contains(origin, host)
+			return strings.Contains(origin, r.Host)
 		},
 	}
 }
 
 type ClaudeSession struct {
-	ID       string
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	stdout   io.ReadCloser
-	cancel   context.CancelFunc
-	workDir  string
-	davLocks webdav.LockSystem
-	mu       sync.Mutex
+	ID      string
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	stdout  io.ReadCloser
+	cancel  context.CancelFunc
+	workDir string
+	mu      sync.Mutex
 }
 
 type SessionInfo struct {
@@ -62,15 +59,16 @@ type ActiveSessionsResponse struct {
 	Active []string `json:"active"`
 }
 
-func (server *Server) handleSessions(writer http.ResponseWriter, request *http.Request) {
+func (server *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
-	path := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwd, "/", "-"))
+	cwdPath := strings.ReplaceAll(cwd, "/", "-")
+	path := filepath.Join(home, ".claude", "projects", cwdPath)
 
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		writer.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(writer).Encode(SessionsResponse{Sessions: []SessionInfo{}})
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(SessionsResponse{Sessions: []SessionInfo{}})
 		return
 	}
 
@@ -93,32 +91,32 @@ func (server *Server) handleSessions(writer http.ResponseWriter, request *http.R
 		return sessions[i].ModifiedAt.After(sessions[j].ModifiedAt)
 	})
 
-	writer.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(writer).Encode(SessionsResponse{Sessions: sessions})
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(SessionsResponse{Sessions: sessions})
 }
 
-func (server *Server) handleActiveSessions(writer http.ResponseWriter, request *http.Request) {
+func (server *Server) handleActiveSessions(w http.ResponseWriter, r *http.Request) {
 	active := []string{}
 	server.sessions.Range(func(key, _ any) bool {
 		active = append(active, key.(string))
 		return true
 	})
-	writer.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(writer).Encode(ActiveSessionsResponse{Active: active})
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(ActiveSessionsResponse{Active: active})
 }
 
-func (server *Server) handleWSStream(writer http.ResponseWriter, request *http.Request) {
+func (server *Server) handleWSStream(w http.ResponseWriter, r *http.Request) {
 	upgrader := newUpgrader(server.cfg)
-	conn, err := upgrader.Upgrade(writer, request, nil)
+	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 
-	ctx, cancel := context.WithCancel(request.Context())
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	session, err := server.startClaudeSession(ctx, request.URL.Query().Get("resume"))
+	session, err := server.startClaudeSession(ctx, r.URL.Query().Get("resume"))
 	if err != nil {
 		server.wsError(conn, "failed to start claude: "+err.Error())
 		return
@@ -181,13 +179,12 @@ func (server *Server) startClaudeSession(ctx context.Context, resume string) (*C
 
 	id := strings.TrimPrefix(filepath.Base(dir), "claude-ws-")
 	session := &ClaudeSession{
-		ID:       id,
-		cmd:      cmd,
-		stdin:    stdin,
-		stdout:   stdout,
-		cancel:   cancel,
-		workDir:  dir,
-		davLocks: webdav.NewMemLS(),
+		ID:      id,
+		cmd:     cmd,
+		stdin:   stdin,
+		stdout:  stdout,
+		cancel:  cancel,
+		workDir: dir,
 	}
 	server.sessions.Store(id, session)
 	return session, nil
@@ -204,6 +201,7 @@ func (session *ClaudeSession) Close() {
 	session.stdin.Close()
 	session.stdout.Close()
 	session.cmd.Wait()
+	os.RemoveAll(session.workDir)
 }
 
 func (server *Server) wsError(conn *websocket.Conn, msg string) {
@@ -211,31 +209,14 @@ func (server *Server) wsError(conn *websocket.Conn, msg string) {
 	conn.WriteMessage(websocket.TextMessage, data)
 }
 
-func (server *Server) handleSessionFiles(writer http.ResponseWriter, request *http.Request) {
-	id := request.PathValue("id")
-	val, ok := server.sessions.Load(id)
-	if !ok {
-		http.Error(writer, "session not found", http.StatusNotFound)
-		return
-	}
-	session := val.(*ClaudeSession)
-
-	handler := &webdav.Handler{
-		FileSystem: webdav.Dir(session.workDir),
-		LockSystem: session.davLocks,
-		Prefix:     "/v1/sessions/" + id + "/files",
-	}
-	handler.ServeHTTP(writer, request)
-}
-
 type shellResize struct {
 	Cols int `json:"cols"`
 	Rows int `json:"rows"`
 }
 
-func (server *Server) handleShell(writer http.ResponseWriter, request *http.Request) {
+func (server *Server) handleShell(w http.ResponseWriter, r *http.Request) {
 	upgrader := newUpgrader(server.cfg)
-	conn, err := upgrader.Upgrade(writer, request, nil)
+	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
@@ -276,7 +257,11 @@ func (server *Server) handleShell(writer http.ResponseWriter, request *http.Requ
 		}
 		var sz shellResize
 		if json.Unmarshal(data, &sz) == nil && sz.Cols > 0 && sz.Rows > 0 {
-			pty.Setsize(ptmx, &pty.Winsize{Cols: uint16(sz.Cols), Rows: uint16(sz.Rows)})
+			winsize := &pty.Winsize{
+				Cols: uint16(sz.Cols),
+				Rows: uint16(sz.Rows),
+			}
+			pty.Setsize(ptmx, winsize)
 			continue
 		}
 		if _, err := ptmx.Write(data); err != nil {

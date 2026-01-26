@@ -10,7 +10,6 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/golang-jwt/jwt/v5 v5.3.0
 	github.com/swaggest/swgui v1.8.5
-	golang.org/x/net v0.48.0
 )
 
 require github.com/vearutop/statigz v1.4.0 // indirect

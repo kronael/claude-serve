@@ -85,7 +85,10 @@ func jwtSecretCmd(args []string) {
 	n := fs.Int("b", 64, "bytes")
 	fs.Parse(args)
 	b := make([]byte, *n)
-	rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
 	fmt.Println(base64.URLEncoding.EncodeToString(b))
 }
 

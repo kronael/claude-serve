@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -30,38 +31,40 @@ func NewServer(cfg *Config, claude *ClaudeRunner) *Server {
 		mux:    http.NewServeMux(),
 	}
 	server.routes()
-	server.handler = CORSMiddleware(cfg, AuthMiddleware(cfg.JWTSecret, server.mux))
+	authHandler := AuthMiddleware(cfg.JWTSecret, server.mux)
+	server.handler = CORSMiddleware(cfg, authHandler)
 	return server
 }
 
 func CORSMiddleware(cfg *Config, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		origin := request.Header.Get("Origin")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
 		if origin == "" {
-			next.ServeHTTP(writer, request)
+			next.ServeHTTP(w, r)
 			return
 		}
 
-		// In dev mode (no auth), allow all origins
-		// In production, allow same-host origins
-		allowed := cfg.JWTSecret == "" || strings.Contains(origin, request.Host)
-		if allowed {
-			writer.Header().Set("Access-Control-Allow-Origin", origin)
-			writer.Header().Set("Access-Control-Allow-Credentials", "true")
+		// Dev mode (no auth): allow all origins
+		// Production: allow same-host origins only
+		devMode := cfg.JWTSecret == ""
+		sameHost := strings.Contains(origin, r.Host)
+		if devMode || sameHost {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
 		}
 
 		// Handle preflight
-		if request.Method == "OPTIONS" {
-			writer.Header().Set("Access-Control-Allow-Methods",
+		if r.Method == "OPTIONS" {
+			w.Header().Set("Access-Control-Allow-Methods",
 				"GET, POST, PUT, DELETE, OPTIONS, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE")
-			writer.Header().Set("Access-Control-Allow-Headers",
+			w.Header().Set("Access-Control-Allow-Headers",
 				"Authorization, Content-Type, Depth, Destination, Overwrite")
-			writer.Header().Set("Access-Control-Max-Age", "86400")
-			writer.WriteHeader(http.StatusNoContent)
+			w.Header().Set("Access-Control-Max-Age", "86400")
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 
-		next.ServeHTTP(writer, request)
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -69,8 +72,8 @@ func (server *Server) Addr() string {
 	return server.cfg.Address
 }
 
-func (server *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	server.handler.ServeHTTP(writer, request)
+func (server *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	server.handler.ServeHTTP(w, r)
 }
 
 func (server *Server) routes() {
@@ -89,29 +92,43 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("GET /v1/active", server.handleActiveSessions)
 	server.mux.HandleFunc("GET /v1/claude-stream", server.handleWSStream)
 	server.mux.HandleFunc("GET /v1/shell", server.handleShell)
-	server.mux.HandleFunc("/v1/sessions/{id}/files/", server.handleSessionFiles)
-	server.mux.HandleFunc("/v1/sessions/{id}/files", server.handleSessionFiles)
 
 	// Health
 	server.mux.HandleFunc("GET /health", server.handleHealth)
 
 	// Docs
 	server.mux.HandleFunc("GET /openapi.json", server.handleOpenAPI)
-	server.mux.Handle("GET /docs/", v5emb.New("claude-serve", "/openapi.json", "/docs/"))
-	server.mux.HandleFunc("GET /docs", func(writer http.ResponseWriter, request *http.Request) {
-		http.Redirect(writer, request, "/docs/", http.StatusMovedPermanently)
+	swaggerUI := v5emb.New("claude-serve", "/openapi.json", "/docs/")
+	server.mux.Handle("GET /docs/", swaggerUI)
+	server.mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/docs/", http.StatusMovedPermanently)
 	})
 }
 
 // ToolOptions are Claude CLI tool configuration options.
 // Embedded in request types to avoid duplication.
 type ToolOptions struct {
-	RawOutput       bool   `json:"raw_output,omitempty"`
-	Tools           string `json:"tools,omitempty"`
-	AllowedTools    string `json:"allowed_tools,omitempty"`
-	DisallowedTools string `json:"disallowed_tools,omitempty"`
-	PermissionMode  string `json:"permission_mode,omitempty"`
-	SystemPrompt    string `json:"system_prompt,omitempty"`
+	RawOutput       bool           `json:"raw_output,omitempty"`
+	Tools           FlexibleString `json:"tools,omitempty"`
+	AllowedTools    string         `json:"allowed_tools,omitempty"`
+	DisallowedTools string         `json:"disallowed_tools,omitempty"`
+	PermissionMode  string         `json:"permission_mode,omitempty"`
+	SystemPrompt    string         `json:"system_prompt,omitempty"`
+}
+
+// FlexibleString accepts string or ignores arrays (for OpenAI compatibility)
+type FlexibleString string
+
+func (fs *FlexibleString) UnmarshalJSON(data []byte) error {
+	// Try string first
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*fs = FlexibleString(s)
+		return nil
+	}
+	// Ignore arrays (OpenAI tools format)
+	*fs = ""
+	return nil
 }
 
 type ChatRequest struct {
@@ -122,8 +139,38 @@ type ChatRequest struct {
 }
 
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string          `json:"role"`
+	Content FlexibleContent `json:"content"`
+}
+
+// FlexibleContent handles OpenAI's content field which can be string or array
+type FlexibleContent string
+
+func (fc *FlexibleContent) UnmarshalJSON(data []byte) error {
+	// Try string first
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*fc = FlexibleContent(s)
+		return nil
+	}
+
+	// Try array of content parts
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(data, &parts); err == nil {
+		var texts []string
+		for _, p := range parts {
+			if p.Type == "text" {
+				texts = append(texts, p.Text)
+			}
+		}
+		*fc = FlexibleContent(strings.Join(texts, "\n"))
+		return nil
+	}
+
+	return fmt.Errorf("content must be string or array of content parts")
 }
 
 type ChatResponse struct {
@@ -254,13 +301,14 @@ func (server *Server) handleChat(writer http.ResponseWriter, request *http.Reque
 }
 
 func (server *Server) buildRunOptions(toolOpts ToolOptions) *RunOptions {
-	if toolOpts.Tools == "" && toolOpts.AllowedTools == "" &&
+	tools := string(toolOpts.Tools)
+	if tools == "" && toolOpts.AllowedTools == "" &&
 		toolOpts.DisallowedTools == "" && toolOpts.PermissionMode == "" &&
 		toolOpts.SystemPrompt == "" {
 		return nil
 	}
 	return &RunOptions{
-		Tools:           toolOpts.Tools,
+		Tools:           tools,
 		AllowedTools:    toolOpts.AllowedTools,
 		DisallowedTools: toolOpts.DisallowedTools,
 		PermissionMode:  toolOpts.PermissionMode,
@@ -278,7 +326,7 @@ func (server *Server) buildPrompt(messages []Message) string {
 		} else {
 			sb.WriteString("[User]: ")
 		}
-		sb.WriteString(m.Content)
+		sb.WriteString(string(m.Content))
 		sb.WriteString("\n\n")
 	}
 	return sb.String()
@@ -340,7 +388,7 @@ func (server *Server) streamChat(ctx context.Context, writer http.ResponseWriter
 		resp := ChatResponse{
 			Model:     model,
 			CreatedAt: time.Now(),
-			Message:   Message{Role: "assistant", Content: chunk},
+			Message:   Message{Role: "assistant", Content: FlexibleContent(chunk)},
 			Done:      false,
 		}
 		server.writeJSON(writer, resp)
@@ -371,7 +419,7 @@ func (server *Server) syncChat(ctx context.Context, writer http.ResponseWriter, 
 	resp := ChatResponse{
 		Model:     model,
 		CreatedAt: time.Now(),
-		Message:   Message{Role: "assistant", Content: output},
+		Message:   Message{Role: "assistant", Content: FlexibleContent(output)},
 		Done:      true,
 	}
 	writer.Header().Set("Content-Type", "application/json")
@@ -660,7 +708,7 @@ func (server *Server) syncV1Chat(ctx context.Context, writer http.ResponseWriter
 		Model:   model,
 		Choices: []V1Choice{{
 			Index:        0,
-			Message:      &Message{Role: "assistant", Content: output},
+			Message:      &Message{Role: "assistant", Content: FlexibleContent(output)},
 			FinishReason: &stop,
 		}},
 		Usage: &V1Usage{

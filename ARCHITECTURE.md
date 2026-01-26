@@ -43,7 +43,6 @@ Routes:
 - `WS /v1/shell` - PTY shell (xterm.js compatible)
 - `GET /v1/sessions` - List resumable sessions
 - `GET /v1/active` - List active WebSocket sessions
-- `* /v1/sessions/{id}/files/` - WebDAV file access (active sessions only)
 
 Session storage: `~/.claude/projects/<cwd-path>/*.jsonl`
 
@@ -55,6 +54,7 @@ Methods:
 - `StreamJSON(ctx, prompt, opts)` - Raw stream-json output
 
 Each call creates temp dir, cleaned on close via `cmdReader.Close()`.
+WebSocket sessions create `claude-ws-*` dirs, cleaned via `ClaudeSession.Close()`.
 
 ### auth.go - JWT Middleware
 

@@ -69,75 +69,54 @@ When `JWT_SECRET` is set (production mode):
 
 ### Ollama (`/api/*`)
 
+`GET /api/tags`, `GET /api/version`, `POST /api/chat`, `POST /api/generate`
+
 ```sh
-curl http://localhost:11435/api/tags
 curl -X POST http://localhost:11435/api/chat \
   -d '{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}'
-curl -X POST http://localhost:11435/api/generate \
-  -d '{"model":"claude-code","prompt":"hello"}'
 ```
 
-Response (streaming NDJSON):
-```json
-{"model":"claude-code","message":{"role":"assistant","content":"Hi"},"done":false}
-{"model":"claude-code","message":{"role":"assistant","content":""},"done":true}
-```
+Streaming NDJSON: `{"model":"...","message":{"content":"Hi"},"done":false}`
 
 ### OpenAI (`/v1/*`)
 
+`GET /v1/models`, `POST /v1/chat/completions`
+
 ```sh
-curl http://localhost:11435/v1/models
 curl -X POST http://localhost:11435/v1/chat/completions \
   -d '{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}'
 ```
 
-Response (streaming SSE):
-```
-data: {"id":"...","choices":[{"delta":{"content":"Hi"}}]}
-data: [DONE]
-```
+Content accepts string or array of parts: `[{"type":"text","text":"hello"}]`
+Streaming SSE: `data: {"choices":[{"delta":{"content":"Hi"}}]}`
 
-### WebSocket
+### WebSocket and Sessions
 
 ```sh
-curl http://localhost:11435/v1/sessions                     # List sessions
-curl http://localhost:11435/v1/active                       # Live sessions
+curl http://localhost:11435/v1/sessions       # List sessions
+curl http://localhost:11435/v1/active         # Live sessions
 websocat ws://localhost:11435/v1/claude-stream              # Interactive
-websocat 'ws://localhost:11435/v1/claude-stream?resume=ID'  # Resume
+websocat 'ws://localhost:11435/v1/claude-stream?resume=ID'  # Resume session
 websocat ws://localhost:11435/v1/shell                      # PTY shell
 ```
 
-Shell resize: `{"cols":80,"rows":24}`
+Shell resize: `{"cols":80,"rows":24}`.
 
-File access via WebDAV at `/v1/sessions/{id}/files/` (get ID from `/v1/active`):
-```sh
-curl http://localhost:11435/v1/sessions/{id}/files/         # List
-curl http://localhost:11435/v1/sessions/{id}/files/out.txt  # GET
-curl -X PUT -d 'data' http://localhost:11435/v1/sessions/{id}/files/in.txt
-curl -X DELETE http://localhost:11435/v1/sessions/{id}/files/old.txt
-```
+### Health and Docs
 
-### Health
-
-```sh
-curl http://localhost:11435/health
-# {"status":"ok","claude":"/usr/local/bin/claude"}
-# {"status":"degraded","error":"claude cli not found"}
-```
-
-### Docs
-
-Swagger UI at http://localhost:11435/docs/
+- `GET /health` - returns `{"status":"ok"}` or `{"status":"degraded"}`
+- `GET /docs/` - Swagger UI
 
 ### Request Options
 
 | Field | Description |
 |-------|-------------|
 | `stream` | `true` (default) or `false` |
-| `tools` | `all`, `none`, `mcp` |
+| `tools` | `all`, `none`, `mcp`, `computer` (string only, arrays ignored) |
 | `allowed_tools` | Comma-separated tool names |
 | `disallowed_tools` | Comma-separated tool names |
-| `permission_mode` | `default` or `bypassPermissions` |
+| `permission_mode` | `auto` or `bypassPermissions` |
+| `system_prompt` | Custom system prompt |
 | `raw_output` | Return raw stream-json from CLI |
 
 ### Errors
@@ -165,7 +144,13 @@ OpenAI: `{"error":{"message":"...","type":"...","code":"..."}}`
 
 ## Development
 
-See CLAUDE.md.
+```sh
+pre-commit install  # Install git hooks
+make test           # Run tests
+make lint           # Run go vet
+```
+
+See CLAUDE.md for code patterns.
 
 ## License
 
