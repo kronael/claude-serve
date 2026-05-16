@@ -20,10 +20,15 @@ type openAIRequest struct {
 	Stream   bool            `json:"stream"`
 }
 
+// openAIMessage accepts both content shapes the OpenAI Chat Completions
+// API allows: a plain string, or an array of typed parts (currently we
+// only extract `text` parts; image / audio parts are ignored).
 type openAIMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
 }
+
+func (m openAIMessage) text() string { return contentToText(m.Content) }
 
 func (s *Server) handleOpenAIChat(w http.ResponseWriter, r *http.Request) {
 	var req openAIRequest
@@ -36,15 +41,16 @@ func (s *Server) handleOpenAIChat(w http.ResponseWriter, r *http.Request) {
 	system := ""
 	hist := make([]message, 0, len(req.Messages))
 	for _, m := range req.Messages {
+		text := m.text()
 		if m.Role == "system" {
 			if system == "" {
-				system = m.Content
+				system = text
 			} else {
-				system = system + "\n\n" + m.Content
+				system = system + "\n\n" + text
 			}
 			continue
 		}
-		hist = append(hist, message{Role: m.Role, Content: m.Content})
+		hist = append(hist, message{Role: m.Role, Content: text})
 	}
 	if len(hist) == 0 {
 		http.Error(w, "no user message", http.StatusBadRequest)

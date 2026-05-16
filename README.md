@@ -60,6 +60,73 @@ Point any tool that accepts an OpenAI base URL (Continue, Cline,
 openai-python, hermes, …) or an Anthropic API endpoint at
 `http://localhost:11435`.
 
+## Wiring real clients
+
+### `openai` Python SDK
+
+```python
+from openai import OpenAI
+c = OpenAI(base_url="http://localhost:11435/v1", api_key="not-needed")
+print(c.chat.completions.create(
+    model="haiku",
+    messages=[{"role": "user", "content": "Say hi"}],
+).choices[0].message.content)
+```
+
+### `anthropic` Python SDK
+
+```python
+import anthropic
+c = anthropic.Anthropic(base_url="http://localhost:11435", api_key="not-needed")
+print(c.messages.create(
+    model="haiku", max_tokens=64,
+    messages=[{"role": "user", "content": "Say hi"}],
+).content[0].text)
+```
+
+### pi (sst's CLI coding agent)
+
+Pi reads providers from `~/.pi/agent/models.json`. Add an entry:
+
+```jsonc
+{
+  "providers": {
+    "claude-serve": {
+      "baseUrl": "http://localhost:11435/v1",
+      "api": "openai-completions",
+      "apiKey": "not-needed",
+      "models": [
+        {"id": "haiku",  "name": "Claude Haiku via claude-serve",  "contextWindow": 200000, "maxTokens": 8000},
+        {"id": "sonnet", "name": "Claude Sonnet via claude-serve", "contextWindow": 200000, "maxTokens": 8000}
+      ]
+    }
+  }
+}
+```
+
+Then:
+
+```sh
+pi --provider claude-serve --model haiku -p "your prompt"
+```
+
+### hermes (Nous Research's agent)
+
+Hermes accepts an OpenAI-compatible base URL via any of its
+provider-specific `*_BASE_URL` env vars. The simplest route:
+
+```sh
+export OPENAI_API_KEY=not-needed
+export OPENAI_BASE_URL=http://localhost:11435/v1
+hermes model set openai:haiku   # or use /model from inside hermes
+hermes -p "your prompt"
+```
+
+For other tools (Continue, Cline, aider, etc.), the pattern is the
+same: set the OpenAI base URL to `http://localhost:11435/v1`, the API
+key to any non-empty string, and pick `haiku` / `sonnet` / `opus` as
+the model.
+
 ## Conversations that remember (multi-turn)
 
 By default, every HTTP call is a fresh, forgetful session. To keep

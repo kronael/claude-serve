@@ -89,7 +89,9 @@ func startMCP(ctx context.Context, srv *server.MCPServer, socket string, httpEna
 		fmt.Fprintf(os.Stderr, "claude-serve: MCP listening on unix:%s\n", socket)
 		go func() { done <- mcp.ServeUnixSocket(ctx, srv, socket) }()
 	case httpEnabled:
-		done <- nil // HTTP-only; suppress stdio MCP
+		// HTTP-only mode: no MCP transport active. Block forever; the
+		// outer select will exit on ctx.Done (signal). Returning a
+		// ready channel here would race-shut-down main immediately.
 	default:
 		go func() { done <- server.ServeStdio(srv) }()
 	}

@@ -6,6 +6,29 @@ project adheres to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-05-16
+
+> Pi (sst's CLI coding agent) now round-trips end-to-end. Two bug
+> fixes surfaced by trying real clients: `Content` array shape in
+> OpenAI requests is accepted, and HTTP-only mode no longer exits
+> immediately on startup.
+
+### Added
+
+- `TestPiAgentRoundTrip` — real `pi` invocation against `claude-serve`,
+  registers a `claude-serve` provider in pi's `models.json`, asserts
+  the round-trip prints the expected marker.
+- README: concrete config snippets for the OpenAI / Anthropic Python
+  SDKs, pi, and hermes.
+
+### Fixed
+
+- OpenAI `messages[i].content` accepts both `string` and the modern
+  `[{"type":"text","text":"…"}]` array shape (pi and recent OpenAI SDKs
+  send the array form).
+- HTTP-only mode (`--http=:PORT` without `--socket`) no longer exits
+  immediately because `startMCP` was sending nil to its done channel.
+
 ## [2.0.0] - 2026-05-16
 
 > Full rewrite. claude-serve is now a pure-Go adapter that fronts the
@@ -55,6 +78,7 @@ Prior shape — multi-API Go HTTP server with Ollama / OpenAI / WebSocket
 endpoints and JWT auth. Tagged retroactively for history. See `git show
 v1.0.0` for the tree at that point.
 
-[Unreleased]: https://github.com/onvos/claude-serve/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/onvos/claude-serve/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/onvos/claude-serve/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/onvos/claude-serve/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/onvos/claude-serve/releases/tag/v1.0.0
