@@ -6,6 +6,35 @@ project adheres to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-05-16
+
+> Caching, metering, metrics. Conversations now stick to the same
+> `claude` subprocess without any client config — the server fingerprints
+> the prior history and routes matching requests to the same session,
+> so pi and hermes get prompt-cache reuse automatically. Every turn is
+> billed into Prometheus counters plus per-session totals on
+> `/v1/sessions/{id}`.
+
+### Added
+
+- Auto-derived session keys: re-send full history → same session
+  (cache reuse) without setting `X-Session-Id`. Explicit
+  `X-Session-Id` still wins.
+- `GET /metrics` — Prometheus exposition with `claude_serve_turns_total`,
+  `claude_serve_tokens_total{kind=…}`, `claude_serve_cost_usd_total`,
+  `claude_serve_turn_duration_seconds`, `claude_serve_sessions_active`,
+  `claude_serve_interrupts_total`.
+- `GET /v1/sessions/{id}` now carries cumulative `usage`: turns,
+  cost_usd, input / output / cache_read / cache_creation tokens.
+- `ARCHITECTURE.md` — contributor-level walkthrough of layers,
+  concurrency model, and orthogonality rules.
+
+### Changed
+
+- `internal/session.Send`'s `recordTurn` hook unconditionally credits
+  every `result` event (live or orphaned) into metrics + per-session
+  totals. The dispatch loop is the single accounting choke point.
+
 ## [2.0.1] - 2026-05-16
 
 > Pi (sst's CLI coding agent) now round-trips end-to-end. Two bug
@@ -78,7 +107,8 @@ Prior shape — multi-API Go HTTP server with Ollama / OpenAI / WebSocket
 endpoints and JWT auth. Tagged retroactively for history. See `git show
 v1.0.0` for the tree at that point.
 
-[Unreleased]: https://github.com/onvos/claude-serve/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/onvos/claude-serve/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/onvos/claude-serve/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/onvos/claude-serve/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/onvos/claude-serve/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/onvos/claude-serve/releases/tag/v1.0.0

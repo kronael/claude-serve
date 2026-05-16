@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,7 +58,7 @@ func (s *Server) handleOpenAIChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, isNew, err := s.resolveSession(r.Context(), r, session.CreateOptions{Model: model})
+	sess, isNew, convoKey, err := s.resolveSession(r.Context(), r, session.CreateOptions{Model: model}, hist)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("session: %v", err), http.StatusInternalServerError)
 		return
@@ -74,15 +75,16 @@ func (s *Server) handleOpenAIChat(w http.ResponseWriter, r *http.Request) {
 	created := time.Now().Unix()
 
 	if req.Stream {
-		s.streamOpenAI(w, r, sess, prompt, model, completionID, created)
+		s.streamOpenAI(w, r, sess, prompt, model, completionID, created, hist, convoKey)
 		return
 	}
-	s.completeOpenAI(w, r, sess, prompt, model, completionID, created)
+	s.completeOpenAI(w, r, sess, prompt, model, completionID, created, hist, convoKey)
 }
 
 func (s *Server) streamOpenAI(
 	w http.ResponseWriter, r *http.Request,
 	sess *session.Session, prompt, model, id string, created int64,
+	hist []message, convoKey string,
 ) {
 	sse, err := newSSE(w)
 	if err != nil {
@@ -94,12 +96,13 @@ func (s *Server) streamOpenAI(
 
 	sentLen := 0
 	finishReason := "stop"
+	var assembled strings.Builder
 
 	clientCtx := r.Context()
 	st := steer.New(sess, clientCtx)
 	defer st.Stop()
 
-	_, err = sess.Send(clientCtx, prompt, func(evt claude.Event) {
+	result, err := sess.Send(clientCtx, prompt, func(evt claude.Event) {
 		if st.Done() {
 			return
 		}
@@ -112,6 +115,7 @@ func (s *Server) streamOpenAI(
 		}
 		delta := curr[sentLen:]
 		sentLen = len(curr)
+		assembled.WriteString(delta)
 		_ = sse.writeData(openAIStreamChunk(id, model, created, "", delta, ""))
 	})
 	if err != nil && clientCtx.Err() == nil {
@@ -122,11 +126,21 @@ func (s *Server) streamOpenAI(
 	}
 	_ = sse.writeData(openAIStreamChunk(id, model, created, "", "", finishReason))
 	_ = sse.writeRaw("data: [DONE]\n\n")
+
+	// Index the now-extended conversation under its post-turn hash so
+	// the next request hits the same session and benefits from claude's
+	// prompt cache.
+	reply := assembled.String()
+	if reply == "" {
+		reply = resultText(result)
+	}
+	s.mgr.RegisterConvo(convoKeyAfter(hist, reply), sess.ID)
 }
 
 func (s *Server) completeOpenAI(
 	w http.ResponseWriter, r *http.Request,
 	sess *session.Session, prompt, model, id string, created int64,
+	hist []message, convoKey string,
 ) {
 	clientCtx := r.Context()
 	st := steer.New(sess, clientCtx)
@@ -143,8 +157,9 @@ func (s *Server) completeOpenAI(
 
 	text := resultText(result)
 	finish := stopReasonOpenAI(result)
-
 	usage := buildOpenAIUsage(result)
+
+	s.mgr.RegisterConvo(convoKeyAfter(hist, text), sess.ID)
 
 	resp := map[string]any{
 		"id":      id,

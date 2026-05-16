@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -47,7 +48,7 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	sess, isNew, err := s.resolveSession(r.Context(), r, session.CreateOptions{Model: model})
+	sess, isNew, convoKey, err := s.resolveSession(r.Context(), r, session.CreateOptions{Model: model}, hist)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("session: %v", err), http.StatusInternalServerError)
 		return
@@ -63,15 +64,16 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 	msgID := "msg_" + uuid.NewString()
 
 	if req.Stream {
-		s.streamAnthropic(w, r, sess, prompt, model, msgID)
+		s.streamAnthropic(w, r, sess, prompt, model, msgID, hist, convoKey)
 		return
 	}
-	s.completeAnthropic(w, r, sess, prompt, model, msgID)
+	s.completeAnthropic(w, r, sess, prompt, model, msgID, hist, convoKey)
 }
 
 func (s *Server) streamAnthropic(
 	w http.ResponseWriter, r *http.Request,
 	sess *session.Session, prompt, model, msgID string,
+	hist []message, convoKey string,
 ) {
 	sse, err := newSSE(w)
 	if err != nil {
@@ -99,6 +101,7 @@ func (s *Server) streamAnthropic(
 	})
 
 	sentLen := 0
+	var assembled strings.Builder
 	clientCtx := r.Context()
 	st := steer.New(sess, clientCtx)
 	defer st.Stop()
@@ -116,6 +119,7 @@ func (s *Server) streamAnthropic(
 		}
 		delta := curr[sentLen:]
 		sentLen = len(curr)
+		assembled.WriteString(delta)
 		_ = sse.writeEvent("content_block_delta", map[string]any{
 			"type":  "content_block_delta",
 			"index": 0,
@@ -145,11 +149,18 @@ func (s *Server) streamAnthropic(
 		"usage": usage,
 	})
 	_ = sse.writeEvent("message_stop", map[string]any{"type": "message_stop"})
+
+	reply := assembled.String()
+	if reply == "" {
+		reply = resultText(result)
+	}
+	s.mgr.RegisterConvo(convoKeyAfter(hist, reply), sess.ID)
 }
 
 func (s *Server) completeAnthropic(
 	w http.ResponseWriter, r *http.Request,
 	sess *session.Session, prompt, model, msgID string,
+	hist []message, convoKey string,
 ) {
 	clientCtx := r.Context()
 	st := steer.New(sess, clientCtx)
@@ -170,6 +181,8 @@ func (s *Server) completeAnthropic(
 	if u, ok := result.Raw["usage"].(map[string]any); ok {
 		usage = u
 	}
+
+	s.mgr.RegisterConvo(convoKeyAfter(hist, text), sess.ID)
 
 	resp := map[string]any{
 		"id":            msgID,

@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onvos/claude-serve/internal/claude"
+	"github.com/onvos/claude-serve/internal/metrics"
 )
 
 // Session wraps a claude.Driver with a stable ID and a pluggable event sink.
@@ -49,7 +50,41 @@ type Session struct {
 	turns    int
 	inFlight int
 
+	// Per-session accumulation of what claude billed us for each turn.
+	// Exposed via the HTTP API for operator visibility; also fed to the
+	// global Prometheus counters by the dispatch loop.
+	totalCostUSD             float64
+	totalInputTokens         int
+	totalOutputTokens        int
+	totalCacheReadTokens     int
+	totalCacheCreationTokens int
+	model                    string // set on Create; sticky for billing labels
+
 	closed chan struct{}
+}
+
+// Usage is the per-session billing snapshot.
+type Usage struct {
+	Turns                int     `json:"turns"`
+	CostUSD              float64 `json:"cost_usd"`
+	InputTokens          int     `json:"input_tokens"`
+	OutputTokens         int     `json:"output_tokens"`
+	CacheReadTokens      int     `json:"cache_read_input_tokens"`
+	CacheCreationTokens  int     `json:"cache_creation_input_tokens"`
+}
+
+// Usage returns the cumulative billing snapshot for this session.
+func (s *Session) Usage() Usage {
+	s.usedMu.Lock()
+	defer s.usedMu.Unlock()
+	return Usage{
+		Turns:               s.turns,
+		CostUSD:             s.totalCostUSD,
+		InputTokens:         s.totalInputTokens,
+		OutputTokens:        s.totalOutputTokens,
+		CacheReadTokens:     s.totalCacheReadTokens,
+		CacheCreationTokens: s.totalCacheCreationTokens,
+	}
 }
 
 // CreateOptions is the user-facing knobs for spawning a session.
@@ -64,14 +99,56 @@ type CreateOptions struct {
 	Env            []string
 }
 
-// Manager holds active sessions.
+// Manager holds active sessions plus a conversation-key → session-id
+// index for auto-cache (clients that re-send full history each turn,
+// like pi and hermes, can hit the same claude subprocess across turns
+// without setting X-Session-Id).
 type Manager struct {
-	mu       sync.Mutex
-	sessions map[string]*Session
-	sweepCxl context.CancelFunc
+	mu        sync.Mutex
+	sessions  map[string]*Session
+	convoKeys map[string]string // conversation-history hash → session id
+	sweepCxl  context.CancelFunc
 }
 
-func NewManager() *Manager { return &Manager{sessions: map[string]*Session{}} }
+func NewManager() *Manager {
+	return &Manager{
+		sessions:  map[string]*Session{},
+		convoKeys: map[string]string{},
+	}
+}
+
+// RegisterConvo associates a conversation-history hash with a session
+// id. Called after each completed turn so the *next* turn's hash —
+// computed by the caller from the client's full history — can resolve
+// back to the same session.
+func (m *Manager) RegisterConvo(key, sessionID string) {
+	if key == "" || sessionID == "" {
+		return
+	}
+	m.mu.Lock()
+	m.convoKeys[key] = sessionID
+	m.mu.Unlock()
+}
+
+// LookupConvo returns the session id (if any) for a conversation key.
+// Garbage entries — keys pointing to a session that's been closed —
+// are pruned on lookup.
+func (m *Manager) LookupConvo(key string) (string, bool) {
+	if key == "" {
+		return "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.convoKeys[key]
+	if !ok {
+		return "", false
+	}
+	if _, alive := m.sessions[id]; !alive {
+		delete(m.convoKeys, key)
+		return "", false
+	}
+	return id, true
+}
 
 // Create spawns a new session.
 func (m *Manager) Create(ctx context.Context, opts CreateOptions) (*Session, error) {
@@ -103,10 +180,12 @@ func (m *Manager) Create(ctx context.Context, opts CreateOptions) (*Session, err
 	s := &Session{
 		ID:       id,
 		Driver:   drv,
+		model:    opts.Model,
 		closed:   make(chan struct{}),
 		lastUsed: time.Now(),
 	}
 	go s.dispatch()
+	metrics.SessionsActiveAdd(1)
 
 	m.mu.Lock()
 	m.sessions[id] = s
@@ -257,7 +336,9 @@ func (s *Session) decInFlight() {
 
 // dispatch fans the driver's events to the current sink. Orphaned trailing
 // `result` events (from a Send that gave up early) are counted and swallowed
-// here so they never leak into the next Send's callback.
+// here so they never leak into the next Send's callback. Every observed
+// `result` — sink or orphan — is billed via metrics.Record and added to
+// the per-session usage totals.
 func (s *Session) dispatch() {
 	defer close(s.closed)
 	for evt := range s.Driver.Events() {
@@ -266,6 +347,7 @@ func (s *Session) dispatch() {
 			s.orphanedResults--
 			s.sinkMu.Unlock()
 			s.bumpTurn()
+			s.recordTurn(evt)
 			continue
 		}
 		sink := s.sink
@@ -273,7 +355,25 @@ func (s *Session) dispatch() {
 		if sink != nil {
 			sink(evt)
 		}
+		if evt.RawType == "result" && sink != nil {
+			s.recordTurn(evt)
+		}
 	}
+}
+
+// recordTurn updates per-session totals and emits the global metrics
+// counters for one completed turn.
+func (s *Session) recordTurn(evt claude.Event) {
+	t := metrics.TurnFromResult(s.model, evt.Raw, 0)
+	metrics.Record(t)
+
+	s.usedMu.Lock()
+	s.totalCostUSD += t.CostUSD
+	s.totalInputTokens += t.InputTokens
+	s.totalOutputTokens += t.OutputTokens
+	s.totalCacheReadTokens += t.CacheReadTokens
+	s.totalCacheCreationTokens += t.CacheCreationTokens
+	s.usedMu.Unlock()
 }
 
 // Send writes a user message and streams events to onEvent until the matching
@@ -353,6 +453,7 @@ func (s *Session) setSink(sink func(claude.Event)) {
 // Interrupt forwards a control_request{interrupt} to the underlying claude
 // process and waits for its control_response.
 func (s *Session) Interrupt(ctx context.Context) (map[string]any, error) {
+	metrics.InterruptRecorded()
 	return s.Driver.Interrupt(ctx)
 }
 
@@ -360,5 +461,6 @@ func (s *Session) Interrupt(ctx context.Context) (map[string]any, error) {
 func (s *Session) Close() error {
 	err := s.Driver.Close()
 	<-s.closed
+	metrics.SessionsActiveAdd(-1)
 	return err
 }

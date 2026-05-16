@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/onvos/claude-serve/internal/metrics"
 	"github.com/onvos/claude-serve/internal/session"
 )
 
@@ -44,6 +45,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/messages", s.handleAnthropicMessages)
 	s.mux.HandleFunc("/v1/sessions/", s.handleSessions)
 	s.mux.HandleFunc("/v1/sessions", s.handleSessions)
+	s.mux.Handle("GET /metrics", metrics.Handler())
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/onvos/claude-serve/internal/session"
 )
 
-// GET  /v1/sessions          → list active session IDs
-// GET  /v1/sessions/{id}     → metadata for one session
+// GET  /v1/sessions          → list active sessions (id, turns, usage, last_used)
+// GET  /v1/sessions/{id}     → one session's metadata + cumulative usage
 // DELETE /v1/sessions/{id}   → terminate one session
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/v1/sessions")
@@ -34,17 +36,10 @@ func (s *Server) listSessions(w http.ResponseWriter, _ *http.Request) {
 		if !ok {
 			continue
 		}
-		out = append(out, map[string]any{
-			"id":         id,
-			"turns":      sess.Turns(),
-			"last_used":  sess.LastUsed().UTC().Format(time.RFC3339),
-		})
+		out = append(out, sessionPayload(id, sess))
 	}
 	w.Header().Set("content-type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"object": "list",
-		"data":   out,
-	})
+	_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": out})
 }
 
 func (s *Server) getSession(w http.ResponseWriter, _ *http.Request, id string) {
@@ -54,11 +49,7 @@ func (s *Server) getSession(w http.ResponseWriter, _ *http.Request, id string) {
 		return
 	}
 	w.Header().Set("content-type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"id":        id,
-		"turns":     sess.Turns(),
-		"last_used": sess.LastUsed().UTC().Format(time.RFC3339),
-	})
+	_ = json.NewEncoder(w).Encode(sessionPayload(id, sess))
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, _ *http.Request, id string) {
@@ -68,4 +59,13 @@ func (s *Server) deleteSession(w http.ResponseWriter, _ *http.Request, id string
 	}
 	w.Header().Set("content-type", "application/json")
 	_, _ = w.Write([]byte(`{"deleted":true}`))
+}
+
+func sessionPayload(id string, sess *session.Session) map[string]any {
+	return map[string]any{
+		"id":        id,
+		"turns":     sess.Turns(),
+		"last_used": sess.LastUsed().UTC().Format(time.RFC3339),
+		"usage":     sess.Usage(),
+	}
 }

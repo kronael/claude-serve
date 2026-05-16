@@ -1,92 +1,112 @@
 # claude-serve
 
-**What it is, in plain English:** a tiny Go program that sits between
-your apps and the `claude` command-line tool. Most apps know how to talk
-to ChatGPT or to the Anthropic API — they speak two well-known "shapes"
-of HTTP. `claude-serve` listens for those same shapes, then *forwards*
-the conversation to `claude` on your machine. To the app, it looks like
-they're talking to ChatGPT or Anthropic. Really, they're talking to your
-local `claude`, which already knows your projects, your files, and the
-tools you've set up.
+**Plain English:** a tiny program that lets your apps talk to the
+`claude` CLI as if it were ChatGPT or the Anthropic API.
 
-**Why you'd want this:** lots of useful apps — code helpers, chat front
-ends, terminal tools — can only talk in those two shapes. `claude-serve`
-is the adapter that lets you point any of them at `claude` instead of
-the cloud.
+Most AI tools (chat front-ends, code assistants, agent frameworks) speak
+one of two well-known languages: the **OpenAI** way or the **Anthropic**
+way. `claude-serve` listens on your computer in both of those languages
+and translates the conversation to `claude` running locally. The tool
+thinks it's talking to a cloud service; it's really talking to claude
+on your machine — which already knows your files, your projects, and
+the tools you've configured.
 
-**What "streaming" and "steering" mean:** when an answer is long, the
-words show up bit by bit as `claude` writes them. That's streaming. If
-you close your browser tab in the middle, `claude-serve` tells `claude`
-to stop right away instead of finishing the whole essay for nobody —
-that's steering.
-
-The same program also speaks **MCP** (Model Context Protocol), which is
-a separate way that newer tools talk to AI helpers. That part runs over
-a Unix socket so other programs on your computer can plug in.
+That's it. No magic.
 
 ---
 
-## How to run it
-
-```sh
-make build                                    # → tmp/claude-serve
-./tmp/claude-serve --http=:11435              # listen for OpenAI + Anthropic HTTP
-./tmp/claude-serve --socket=/tmp/cs.sock      # listen for MCP on a unix socket
-./tmp/claude-serve                            # MCP on stdio (the default)
-./tmp/claude-serve --socket=... --http=:11435 # both at once
-```
+## Get it running
 
 You need:
-- Go ≥ 1.25
-- `claude` CLI installed and logged in (tested against 2.1.119)
 
-## Try it
+- **Go ≥ 1.25** (to build)
+- **`claude` CLI** installed and logged in (tested against 2.1.119)
+
+Then:
 
 ```sh
-./tmp/claude-serve --http=:11435 &
-
-# OpenAI-shaped client
-curl -s -N http://localhost:11435/v1/chat/completions \
-  -H 'content-type: application/json' \
-  -d '{"model":"haiku","stream":true,"messages":[{"role":"user","content":"Say hi"}]}'
-
-# Anthropic-shaped client
-curl -s -N http://localhost:11435/v1/messages \
-  -H 'content-type: application/json' \
-  -d '{"model":"haiku","stream":true,"messages":[{"role":"user","content":"Say hi"}]}'
+git clone https://github.com/onvos/claude-serve
+cd claude-serve
+make build              # → tmp/claude-serve (one ~8 MB binary)
+./tmp/claude-serve --http=:11435
 ```
 
-Point any tool that accepts an OpenAI base URL (Continue, Cline,
-openai-python, hermes, …) or an Anthropic API endpoint at
+You'll see:
+
+```
+claude-serve: HTTP listening on :11435
+```
+
+That's it. Leave it running. Point any app you like at
 `http://localhost:11435`.
 
-## Wiring real clients
+To stop it, hit `Ctrl+C`.
 
-### `openai` Python SDK
+---
+
+## Try it from the command line
+
+In another terminal:
+
+```sh
+curl http://localhost:11435/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"haiku","messages":[{"role":"user","content":"Say hi."}]}'
+```
+
+You'll get a JSON blob back with claude's answer. Add `"stream":true`
+to get the answer one token at a time as it's written.
+
+That's all you need. The rest of this page shows how to wire specific
+apps so they use claude-serve instead of the cloud.
+
+---
+
+## Wire it to real apps
+
+### `openai` Python SDK — any tool that uses it
 
 ```python
 from openai import OpenAI
-c = OpenAI(base_url="http://localhost:11435/v1", api_key="not-needed")
-print(c.chat.completions.create(
+
+client = OpenAI(
+    base_url="http://localhost:11435/v1",
+    api_key="not-needed",          # claude-serve has no auth
+)
+
+reply = client.chat.completions.create(
     model="haiku",
-    messages=[{"role": "user", "content": "Say hi"}],
-).choices[0].message.content)
+    messages=[{"role": "user", "content": "What's the capital of Japan?"}],
+)
+print(reply.choices[0].message.content)
 ```
+
+Set `OPENAI_BASE_URL=http://localhost:11435/v1` and
+`OPENAI_API_KEY=not-needed` and *anything* that defaults to the SDK
+will work.
 
 ### `anthropic` Python SDK
 
 ```python
 import anthropic
-c = anthropic.Anthropic(base_url="http://localhost:11435", api_key="not-needed")
-print(c.messages.create(
-    model="haiku", max_tokens=64,
-    messages=[{"role": "user", "content": "Say hi"}],
-).content[0].text)
+
+client = anthropic.Anthropic(
+    base_url="http://localhost:11435",
+    api_key="not-needed",
+)
+
+reply = client.messages.create(
+    model="haiku",
+    max_tokens=128,
+    messages=[{"role": "user", "content": "Write me one haiku about pipes."}],
+)
+print(reply.content[0].text)
 ```
 
 ### pi (sst's CLI coding agent)
 
-Pi reads providers from `~/.pi/agent/models.json`. Add an entry:
+Pi reads providers from `~/.pi/agent/models.json`. Open that file
+(create it if missing) and add an entry:
 
 ```jsonc
 {
@@ -112,149 +132,131 @@ pi --provider claude-serve --model haiku -p "your prompt"
 
 ### hermes (Nous Research's agent)
 
-Hermes accepts an OpenAI-compatible base URL via any of its
-provider-specific `*_BASE_URL` env vars. The simplest route:
+Hermes lets you route any of its providers through a custom URL.
+The easiest hook is its OpenRouter overlay:
 
 ```sh
-export OPENAI_API_KEY=not-needed
-export OPENAI_BASE_URL=http://localhost:11435/v1
-hermes model set openai:haiku   # or use /model from inside hermes
-hermes -p "your prompt"
+export OPENROUTER_BASE_URL=http://localhost:11435/v1
+export OPENROUTER_API_KEY=not-needed
+hermes chat --provider openrouter -m haiku -q "your prompt"
 ```
 
-For other tools (Continue, Cline, aider, etc.), the pattern is the
-same: set the OpenAI base URL to `http://localhost:11435/v1`, the API
-key to any non-empty string, and pick `haiku` / `sonnet` / `opus` as
-the model.
+### Other tools
 
-## Conversations that remember (multi-turn)
+The pattern is always the same:
 
-By default, every HTTP call is a fresh, forgetful session. To keep
-talking to the same `claude` and reuse its memory + prompt cache, pass
-an `X-Session-Id` header. The first response echoes it back; reuse it
-on the next call.
+- **OpenAI-shaped clients** (Continue, Cline, aider, openai-python,
+  any IDE plugin that asks for a "base URL"): set the URL to
+  `http://localhost:11435/v1` and the key to *any non-empty string*.
+- **Anthropic-shaped clients**: set the URL to `http://localhost:11435`
+  and the key to *any non-empty string*.
+
+Pick `haiku`, `sonnet`, or `opus` as the model.
+
+---
+
+## Keep the conversation going (memory + caching)
+
+claude-serve does this automatically. When a client re-sends the full
+history each turn (pi, hermes, the OpenAI SDK, basically everyone),
+claude-serve **hashes the prior conversation** and routes the same
+conversation to the same `claude` subprocess. Same subprocess →
+prompt cache works → you stop paying full input cost on every turn.
+
+You can also pin sessions explicitly with `X-Session-Id`. It wins over
+the auto-cache when set:
 
 ```sh
-# Turn 1 — capture the session id.
-RESP=$(curl -sD - http://localhost:11435/v1/chat/completions \
-  -H 'content-type: application/json' \
-  -d '{"model":"haiku","messages":[{"role":"user","content":"My favorite color is blue."}]}')
-SID=$(echo "$RESP" | grep -i '^x-session-id:' | awk '{print $2}' | tr -d '\r')
+SID=$(uuidgen)
 
-# Turn 2 — same session; claude remembers.
-curl -s http://localhost:11435/v1/chat/completions \
-  -H 'content-type: application/json' \
+# Turn 1
+curl http://localhost:11435/v1/chat/completions \
   -H "X-Session-Id: $SID" \
-  -d '{"model":"haiku","messages":[{"role":"user","content":"What color did I say?"}]}'
+  -H 'content-type: application/json' \
+  -d '{"model":"haiku","messages":[{"role":"user","content":"My favorite color is blue."}]}'
 
-# Manage sessions explicitly.
-curl http://localhost:11435/v1/sessions
-curl -X DELETE http://localhost:11435/v1/sessions/$SID
+# Turn 2 — same session, claude remembers
+curl http://localhost:11435/v1/chat/completions \
+  -H "X-Session-Id: $SID" \
+  -H 'content-type: application/json' \
+  -d '{"model":"haiku","messages":[{"role":"user","content":"What color did I say?"}]}'
 ```
 
-When `X-Session-Id` exists, the server sends only the latest user
-message — claude already has the prior context. When it doesn't, the
-server creates the session with that ID and seeds it with the full
-history. Sessions auto-close after `--idle-timeout` (default 30 min).
-
-## HTTP endpoints
-
-| Path | Method | Purpose |
-|---|---|---|
-| `/health` | GET | liveness |
-| `/v1/models` | GET | model list (sonnet, opus, haiku) |
-| `/v1/chat/completions` | POST | OpenAI chat — streaming + non-streaming |
-| `/v1/messages` | POST | Anthropic Messages — streaming + non-streaming |
-| `/v1/sessions` | GET | list active sessions |
-| `/v1/sessions/{id}` | GET | session metadata |
-| `/v1/sessions/{id}` | DELETE | terminate one session |
-
-## MCP tools
-
-When you run with `--socket=PATH`, other programs on the same machine
-can talk to claude-serve as an MCP server:
-
-| Tool | Description |
-|---|---|
-| `session.create` | spawn a claude subprocess; returns `session_id` |
-| `session.list` | list active sessions |
-| `session.close` | terminate a session |
-| `session.send` | send user message; streams reply via `notifications/progress` |
-| `session.interrupt` | interrupt the in-flight turn |
-| `session.set_model` | change model on an active session |
-| `session.set_permission_mode` | change permission mode |
-
-MCP `notifications/cancelled` from the client triggers the same
-mid-stream interrupt the HTTP disconnect does.
-
-## Tests
+You can also inspect or delete sessions:
 
 ```sh
-make test    # fast unit tests, no real CLI
-make smoke   # 16 real-claude integration tests, ~$0.10/run, under -race
+curl http://localhost:11435/v1/sessions                # list all
+curl http://localhost:11435/v1/sessions/$SID           # one session's info
+curl -X DELETE http://localhost:11435/v1/sessions/$SID # close it
 ```
 
-The smoke suite covers driver behavior, the session manager, both HTTP
-APIs (streaming + non-streaming + multi-turn), mid-stream steering on
-HTTP disconnect, MCP cancellation triggering interrupt, concurrent
-same-session serialization, and idle-sweep correctness.
+Sessions auto-close after 30 minutes of no use. Override with
+`--idle-timeout=2h` (or whatever).
 
-## How it works under the hood
+### Watching the cost
 
-```
-                 HTTP (OpenAI or Anthropic shape)       MCP (stdio or unix)
-                              │                                │
-                              ▼                                ▼
-                ┌──────────────────────────┐        ┌────────────────────┐
-                │  internal/httpapi        │        │  internal/mcp      │
-                └────────────┬─────────────┘        └──────────┬─────────┘
-                             │                                 │
-                             └───────────────┬─────────────────┘
-                                             ▼
-                                ┌─────────────────────────┐
-                                │  internal/session       │
-                                │  multi-turn, sendMu,    │
-                                │  in-flight counter,     │
-                                │  orphaned-result count  │
-                                └────────────┬────────────┘
-                                             │ stdin/stdout NDJSON
-                                             ▼
-                                ┌─────────────────────────┐
-                                │  claude subprocess      │
-                                │  --input-format         │
-                                │  stream-json …          │
-                                └─────────────────────────┘
+claude-serve tracks every token and dollar claude bills it for, per
+session and globally:
+
+```sh
+curl http://localhost:11435/v1/sessions       # all sessions with usage
+curl http://localhost:11435/metrics           # Prometheus exposition
 ```
 
-Steering wiring: every surface (HTTP streaming, HTTP non-streaming, MCP
-`session.send`) installs an `internal/steer.Steerer`. When the caller's
-context fires (browser closed, MCP-client cancelled, …), the steerer
-sends a `control_request{interrupt}` on the claude session. That's the
-exact same wire-level interrupt the Anthropic Agent SDK and the VS Code
-chat panel use.
+The Prometheus endpoint exposes `claude_serve_turns_total`,
+`claude_serve_tokens_total{kind="…"}` (input / output / cache_read /
+cache_creation), `claude_serve_cost_usd_total`,
+`claude_serve_turn_duration_seconds` (histogram),
+`claude_serve_sessions_active`, and `claude_serve_interrupts_total`.
 
-## Layout
+---
 
+## Stop a long answer (interrupt / steering)
+
+If you close the connection mid-stream, claude-serve sends an
+**interrupt** to the underlying claude session — same wire-level
+interrupt the Anthropic Agent SDK and the VS Code chat panel use.
+The half-finished answer ends right away instead of running to
+completion and burning tokens.
+
+This is automatic. Just close the connection (Ctrl+C the client,
+close the browser tab, abort the fetch, etc.).
+
+---
+
+## The MCP side
+
+If you want MCP (Model Context Protocol) instead of HTTP, run with a
+unix socket:
+
+```sh
+./tmp/claude-serve --socket=/tmp/cs.sock
 ```
-cmd/claude-serve/    CLI entrypoint
-internal/claude/     NDJSON driver — subprocess, events, control_request
-internal/session/    session manager — lifecycle, in-flight counter
-internal/mcp/        MCP server (mark3labs/mcp-go) + unix transport
-internal/httpapi/    HTTP server — OpenAI + Anthropic shapes over SSE
-internal/steer/      shared disconnect → Interrupt watcher
-test/smoke/          real-`claude` integration tests
+
+Tools exposed: `session.create`, `session.list`, `session.close`,
+`session.send` (streaming), `session.interrupt`, `session.set_model`,
+`session.set_permission_mode`. Any MCP client (Inspector, Claude
+Desktop, your own) can drive it.
+
+Run both at once:
+
+```sh
+./tmp/claude-serve --http=:11435 --socket=/tmp/cs.sock
 ```
 
-## Limits
+---
 
-- One `claude` subprocess per session. With multi-turn (`X-Session-Id`),
-  cache + conversation state are reused; without it, each request pays a
-  cold-start cost (~1s).
-- Single-user, local. No auth, no rate limits — the server is meant to
-  be reached over loopback or a unix socket.
-- The `temperature`, `top_p`, `n`, `logprobs`, `tools`, `response_format`
-  fields are accepted but currently ignored. The model itself handles
-  those defaults; if you need them honored, file an issue or PR.
+## What's next
+
+- **Larger client compat surface** — `temperature`, `top_p`, `tools`,
+  `response_format`, etc. are accepted today but currently ignored.
+  These wire through once a real workload needs them.
+
+See [CHANGELOG.md](CHANGELOG.md) for what's shipped and
+[ARCHITECTURE.md](ARCHITECTURE.md) for how it actually works under the
+hood.
+
+---
 
 ## License
 
