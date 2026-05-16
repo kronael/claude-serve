@@ -1,0 +1,204 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/onvos/claude-serve/internal/claude"
+	"github.com/onvos/claude-serve/internal/session"
+	"github.com/onvos/claude-serve/internal/steer"
+)
+
+type openAIRequest struct {
+	Model    string          `json:"model"`
+	Messages []openAIMessage `json:"messages"`
+	Stream   bool            `json:"stream"`
+}
+
+type openAIMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+func (s *Server) handleOpenAIChat(w http.ResponseWriter, r *http.Request) {
+	var req openAIRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	model := normalizeModel(req.Model)
+	system := ""
+	hist := make([]message, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		if m.Role == "system" {
+			if system == "" {
+				system = m.Content
+			} else {
+				system = system + "\n\n" + m.Content
+			}
+			continue
+		}
+		hist = append(hist, message{Role: m.Role, Content: m.Content})
+	}
+	if len(hist) == 0 {
+		http.Error(w, "no user message", http.StatusBadRequest)
+		return
+	}
+
+	sess, isNew, err := s.resolveSession(r.Context(), r, session.CreateOptions{Model: model})
+	if err != nil {
+		http.Error(w, fmt.Sprintf("session: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeSessionHeader(w, sess.ID)
+
+	prompt := promptForTurn(isNew, system, hist)
+	if prompt == "" {
+		http.Error(w, "empty prompt", http.StatusBadRequest)
+		return
+	}
+
+	completionID := "chatcmpl-" + uuid.NewString()
+	created := time.Now().Unix()
+
+	if req.Stream {
+		s.streamOpenAI(w, r, sess, prompt, model, completionID, created)
+		return
+	}
+	s.completeOpenAI(w, r, sess, prompt, model, completionID, created)
+}
+
+func (s *Server) streamOpenAI(
+	w http.ResponseWriter, r *http.Request,
+	sess *session.Session, prompt, model, id string, created int64,
+) {
+	sse, err := newSSE(w)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	_ = sse.writeData(openAIStreamChunk(id, model, created, "assistant", "", ""))
+
+	sentLen := 0
+	finishReason := "stop"
+
+	clientCtx := r.Context()
+	st := steer.New(sess, clientCtx)
+	defer st.Stop()
+
+	_, err = sess.Send(clientCtx, prompt, func(evt claude.Event) {
+		if st.Done() {
+			return
+		}
+		if evt.RawType != "assistant" {
+			return
+		}
+		curr := extractAssistantText(evt)
+		if len(curr) <= sentLen {
+			return
+		}
+		delta := curr[sentLen:]
+		sentLen = len(curr)
+		_ = sse.writeData(openAIStreamChunk(id, model, created, "", delta, ""))
+	})
+	if err != nil && clientCtx.Err() == nil {
+		log.Printf("openai stream: %v (stderr=%s)", err, sess.Driver.Stderr())
+	}
+	if clientCtx.Err() != nil {
+		return
+	}
+	_ = sse.writeData(openAIStreamChunk(id, model, created, "", "", finishReason))
+	_ = sse.writeRaw("data: [DONE]\n\n")
+}
+
+func (s *Server) completeOpenAI(
+	w http.ResponseWriter, r *http.Request,
+	sess *session.Session, prompt, model, id string, created int64,
+) {
+	clientCtx := r.Context()
+	st := steer.New(sess, clientCtx)
+	defer st.Stop()
+
+	result, err := sess.Send(clientCtx, prompt, nil)
+	if err != nil {
+		if clientCtx.Err() != nil {
+			return
+		}
+		http.Error(w, fmt.Sprintf("send: %v (stderr=%s)", err, sess.Driver.Stderr()), http.StatusBadGateway)
+		return
+	}
+
+	text := resultText(result)
+	finish := stopReasonOpenAI(result)
+
+	usage := buildOpenAIUsage(result)
+
+	resp := map[string]any{
+		"id":      id,
+		"object":  "chat.completion",
+		"created": created,
+		"model":   model,
+		"choices": []map[string]any{{
+			"index":         0,
+			"message":       map[string]any{"role": "assistant", "content": text},
+			"finish_reason": finish,
+		}},
+		"usage": usage,
+	}
+	w.Header().Set("content-type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func buildOpenAIUsage(result claude.Event) map[string]any {
+	out := map[string]any{}
+	u, ok := result.Raw["usage"].(map[string]any)
+	if !ok {
+		return out
+	}
+	if v, ok := u["input_tokens"].(float64); ok {
+		out["prompt_tokens"] = int(v)
+	}
+	if v, ok := u["output_tokens"].(float64); ok {
+		out["completion_tokens"] = int(v)
+	}
+	if p, pok := out["prompt_tokens"].(int); pok {
+		if c, cok := out["completion_tokens"].(int); cok {
+			out["total_tokens"] = p + c
+		}
+	}
+	return out
+}
+
+func openAIStreamChunk(id, model string, created int64, role, content, finishReason string) map[string]any {
+	delta := map[string]any{}
+	if role != "" {
+		delta["role"] = role
+		delta["content"] = ""
+	}
+	if content != "" {
+		delta["content"] = content
+	}
+	choice := map[string]any{
+		"index":         0,
+		"delta":         delta,
+		"finish_reason": nil,
+	}
+	if finishReason != "" {
+		choice["finish_reason"] = finishReason
+		choice["delta"] = map[string]any{}
+	}
+	return map[string]any{
+		"id":      id,
+		"object":  "chat.completion.chunk",
+		"created": created,
+		"model":   model,
+		"choices": []map[string]any{choice},
+	}
+}

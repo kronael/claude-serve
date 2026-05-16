@@ -1,6 +1,17 @@
+# Go
 tmp/
+dist/
+*.test
+*.out
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Project
+.claude/
 log/
 *.log
-/main
-*.pid
-claude-serve

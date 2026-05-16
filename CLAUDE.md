@@ -1,74 +1,76 @@
-# CLAUDE.md
+# claude-serve Architecture
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
-## Overview
-
-Go HTTP server wrapping Claude Code CLI as Ollama and OpenAI compatible API.
-
-## Structure
+## Project Layout
 
 ```
-main.go        # Entry, signal handling, jwt subcommand
-server.go      # HTTP handlers, Ollama + OpenAI API routes
-websocket.go   # WebSocket handlers: claude-stream, shell, sessions
-claude.go      # CLI wrapper, cmdReader for streaming
-config.go      # Env loading via dotenv
-auth.go        # JWT authentication middleware
+claude_serve/
+├── __init__.py        # Package exports
+├── __main__.py        # CLI entry point (placeholder)
+├── config.py          # Config loading (env, file)
+└── client/
+    ├── __init__.py    # Client exports
+    └── base.py        # Claude CLI subprocess client
 ```
 
-## Development
+## TODO: Unimplemented
 
-```sh
-make build     # Debug binary → ./tmp/main
-make release   # Stripped binary → ./main
-make install   # Install as /usr/local/bin/claude-serve
-make test      # Fast unit tests (-short)
-make smoke     # All tests including e2e
-make lint      # go vet + staticcheck
-make run       # Build and run server
+- `api/` - HTTP endpoints (Ollama, OpenAI, Claude)
+- `ws/` - WebSocket session management
+- Server startup in __main__.py
+
+## Patterns
+
+### Async/Await
+
+All I/O is async. Use `asyncio.Lock` for state mutations:
+
+```python
+async with self._lock:
+    self._state = new_state
 ```
 
-Run single test: `go test -v -run TestName ./...`
+### Process Management
 
-## Naming
+Graceful shutdown: SIGTERM, wait 5s, then SIGKILL.
 
-Use descriptive names: `server`, `reader`, `session`.
-Exception: HTTP handlers use `w`, `r` (idiomatic Go), loop indices (`i`, `x`).
+```python
+proc.terminate()
+try:
+    await asyncio.wait_for(proc.wait(), timeout=5)
+except TimeoutError:
+    proc.kill()
+```
 
-## Key Patterns
+### Config Loading
 
-**Streaming**: `exec.Cmd.StdoutPipe()` with `scanChunks()` splitter.
-Splits on `.` `!` `?` `\n` for natural chunk boundaries.
+Precedence (higher overrides lower):
+1. Environment variables
+2. `./.claude-serve` (local)
+3. `~/.claude-serve/config` (global)
 
-**Context**: All handlers pass request context to ClaudeRunner for cancellation.
+### Error Handling
 
-**Temp dirs**: Each request creates temp dir in CLAUDE_WORKING_DIR, cleaned via
-`cmdReader.Close()`. WebSocket sessions use `claude-ws-*` prefix, cleaned on
-`ClaudeSession.Close()`.
+Never silent failures. All errors surface with context:
 
-**Error handling**: `ClaudeError` wraps `exec.ExitError` with stderr message.
+```python
+raise RuntimeError(f"claude CLI failed: {error}")
+```
 
-**Auth**: `AuthMiddleware` validates JWT (HS256) when `JWT_SECRET` is set.
-Empty secret disables auth entirely.
+## Session States (TODO)
 
-**CORS**: `CORSMiddleware` wraps auth. Dev mode allows all origins,
-production restricts to same-host. WebSocket uses same origin check.
+```
+CREATED -> RUNNING -> COMPLETED
+                  \-> FAILED
+           \-> CLOSED (cancelled)
+```
 
-## API Routes
-
-**Ollama** (`/api/*`): chat, generate, tags, version
-**OpenAI** (`/v1/*`): chat/completions (SSE streaming), models
-**Claude Code**: sessions, active, claude-stream (WS ?resume=ID), shell (WS)
-**Docs**: `/docs/` (Swagger UI), `/openapi.json`
-
-Not implemented: model management, embeddings, keep-alive.
+State transitions are atomic via asyncio.Lock.
 
 ## Testing
 
-E2E tests in `tests/e2e_test.go`. Mark slow tests:
-```go
-if testing.Short() { t.Skip("e2e") }
+```bash
+make test   # Unit tests (<5s)
+make smoke  # Integration tests (TODO)
 ```
 
-Unit tests are `*_test.go` next to source files.
+Mock subprocess calls, not real Claude CLI.

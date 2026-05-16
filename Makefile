@@ -1,39 +1,30 @@
-.PHONY: build release install test smoke lint clean run fmt deps image
+.PHONY: build test smoke run lint vet tidy clean
+
+BIN := tmp/claude-serve
+PORT ?= 11435
 
 build:
-	go build -o claude-serve .
-
-release:
-	go build -ldflags="-s -w" -o claude-serve .
-
-install: release
-	install -m 755 main $(DESTDIR)/usr/local/bin/claude-serve
+	mkdir -p tmp
+	go build -o $(BIN) ./cmd/claude-serve
 
 test:
-	go test -short -v ./...
+	go test -count=1 -timeout 30s ./internal/...
 
 smoke:
-	go test -v ./...
-
-lint:
-	go vet ./...
-	@command -v staticcheck >/dev/null && staticcheck ./... || true
-
-clean:
-	rm -rf ./tmp/*
-	rm -rf ./log/*
+	CLAUDE_SERVE_SMOKE=1 go test -race -count=1 -timeout 5m -v ./test/smoke
 
 run: build
-	./tmp/main
+	./$(BIN) --http=:$(PORT)
 
-fmt:
-	go fmt ./...
+vet:
+	go vet ./...
 
-deps:
-	go mod download
+lint: vet
+	gofmt -l . | tee /tmp/gofmt.diff
+	test ! -s /tmp/gofmt.diff
+
+tidy:
 	go mod tidy
 
-image:
-	docker build -t claude-serve .
-
-all: build
+clean:
+	rm -rf tmp dist

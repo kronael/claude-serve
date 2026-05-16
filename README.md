@@ -1,157 +1,138 @@
 # claude-serve
 
-HTTP server exposing [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code)
-via Ollama and OpenAI compatible APIs.
+Pure-Go adapter that fronts the local `claude` CLI with three usable surfaces:
 
-**Use case**: Run Claude Code as a local API for IDE integrations, scripts,
-or tools expecting Ollama/OpenAI endpoints.
+- **MCP** server (stdio or unix socket) — for IDE clients, the Anthropic Agent
+  ecosystem, and orchestrators that speak MCP.
+- **OpenAI-compatible HTTP API** — `POST /v1/chat/completions`, streaming +
+  non-streaming. Drop-in for tools that take a configurable OpenAI base URL.
+- **Anthropic Messages API** — `POST /v1/messages`, streaming + non-streaming.
+  Drop-in for tools that speak the Messages API natively.
+
+All three are backed by the same session manager that drives `claude` via its
+bidirectional NDJSON protocol (`--input-format stream-json --output-format
+stream-json --verbose`, no `-p`).
+
+**Steering**: mid-stream client disconnect (close the SSE connection) triggers
+`Driver.Interrupt` on the underlying claude session. Same wire-level interrupt
+the SDK and IDE chat panel use.
 
 ## Requirements
 
-- Go 1.23+
-- [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) installed and authenticated
+- Go ≥ 1.25
+- `claude` CLI on PATH, logged in (tested against 2.1.119)
 
-## Quick Start
-
-```sh
-make build
-./tmp/main
-```
-
-Server runs at http://localhost:11435
-
-Test:
-```sh
-curl http://localhost:11435/health
-curl -X POST http://localhost:11435/api/chat \
-  -d '{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}'
-```
-
-## Docker
+## Build & run
 
 ```sh
-docker build -t claude-serve .
-
-# Option 1: Mount existing credentials
-docker run -p 11435:11435 -v ~/.claude:/home/claude/.claude claude-serve
-
-# Option 2: Use API key directly
-docker run -p 11435:11435 -e ANTHROPIC_API_KEY=sk-... claude-serve
+make build                                    # → tmp/claude-serve
+./tmp/claude-serve                            # MCP on stdio (default)
+./tmp/claude-serve --socket=/tmp/cs.sock      # MCP on unix socket
+./tmp/claude-serve --http=:11435              # OpenAI + Anthropic HTTP
+./tmp/claude-serve --socket=... --http=:11435 # all three at once
 ```
 
-## Configuration
-
-Environment variables or `.env` file:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `ADDRESS` | `127.0.0.1:11435` | Server bind address |
-| `CLAUDE_PATH` | `claude` | Path to Claude CLI |
-| `CLAUDE_TIMEOUT` | `5m` | Request timeout |
-| `CLAUDE_WORKING_DIR` | `/tmp` | Temp directory |
-| `JWT_SECRET` | (empty) | JWT secret (empty = dev mode) |
-
-## Authentication
+## Try it
 
 ```sh
-claude-serve jwt secret           # Generate secret
-claude-serve jwt token <secret>   # Generate token
-# JWT_SECRET=<secret>             # Add to .env, restart server
-# export JWT_TOKEN=<token>        # Use in requests
+./tmp/claude-serve --http=:11435 &
+
+# OpenAI shape
+curl -s -N http://localhost:11435/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"haiku","stream":true,"messages":[{"role":"user","content":"Say hi"}]}'
+
+# Anthropic shape
+curl -s -N http://localhost:11435/v1/messages \
+  -H 'content-type: application/json' \
+  -d '{"model":"haiku","stream":true,"messages":[{"role":"user","content":"Say hi"}]}'
 ```
 
-When `JWT_SECRET` is set (production mode):
-- All endpoints require `Authorization: Bearer <token>`
-- CORS restricted to same-host origins
-- WebSocket origin validation enabled
+Point any tool that accepts an OpenAI base URL (Continue, Cline, openai-python,
+…) or an Anthropic API endpoint at `http://localhost:11435`.
 
-## API
+## Multi-turn
 
-### Ollama (`/api/*`)
-
-`GET /api/tags`, `GET /api/version`, `POST /api/chat`, `POST /api/generate`
+For real multi-turn (claude's session state and prompt cache reused), pass an
+`X-Session-Id` header. The server echoes it back so clients can capture it from
+the first response:
 
 ```sh
-curl -X POST http://localhost:11435/api/chat \
-  -d '{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}'
+# Turn 1 — capture the X-Session-Id header.
+RESP=$(curl -sD - http://localhost:11435/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"haiku","messages":[{"role":"user","content":"My favorite color is blue."}]}')
+SID=$(echo "$RESP" | grep -i '^x-session-id:' | awk '{print $2}' | tr -d '\r')
+
+# Turn 2 — same session; claude remembers the prior turn.
+curl -s http://localhost:11435/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -H "X-Session-Id: $SID" \
+  -d '{"model":"haiku","messages":[{"role":"user","content":"What color did I say?"}]}'
+
+# List / delete the session explicitly.
+curl http://localhost:11435/v1/sessions
+curl -X DELETE http://localhost:11435/v1/sessions/$SID
 ```
 
-Streaming NDJSON: `{"model":"...","message":{"content":"Hi"},"done":false}`
+When `X-Session-Id` is supplied and the session exists, the server sends only
+the latest user message to claude (prior context is assumed to live in the
+session). When the session doesn't exist, the server creates it with that ID
+and seeds it with the full message history. When no header is supplied, every
+request is a fresh ephemeral session.
 
-### OpenAI (`/v1/*`)
+Sessions auto-close after `--idle-timeout` (default 30 min) with no activity.
 
-`GET /v1/models`, `POST /v1/chat/completions`
+## MCP tools exposed
+
+| Tool | Description |
+|---|---|
+| `session.create` | spawn a claude subprocess; returns `session_id` |
+| `session.list` | list active sessions |
+| `session.close` | terminate a session |
+| `session.send` | send user message; streams reply via `notifications/progress` |
+| `session.interrupt` | interrupt the in-flight turn |
+| `session.set_model` | change model on an active session |
+| `session.set_permission_mode` | change permission mode |
+
+## Tests
 
 ```sh
-curl -X POST http://localhost:11435/v1/chat/completions \
-  -d '{"model":"claude-code","messages":[{"role":"user","content":"hello"}]}'
+make test    # unit tests (<5s, no real CLI)
+make smoke   # 10 real-claude integration tests, costs ~$0.10/run
 ```
 
-Content accepts string or array of parts: `[{"type":"text","text":"hello"}]`
-Streaming SSE: `data: {"choices":[{"delta":{"content":"Hi"}}]}`
+Smoke set covers: driver basic turn, session streaming, mid-stream interrupt,
+HTTP health, HTTP models, OpenAI non-streaming, OpenAI streaming, Anthropic
+non-streaming, Anthropic streaming, OpenAI steering (disconnect → interrupt).
 
-### WebSocket and Sessions
+## Layout
 
-```sh
-curl http://localhost:11435/v1/sessions       # List sessions
-curl http://localhost:11435/v1/active         # Live sessions
-websocat ws://localhost:11435/v1/claude-stream              # Interactive
-websocat 'ws://localhost:11435/v1/claude-stream?resume=ID'  # Resume session
-websocat ws://localhost:11435/v1/shell                      # PTY shell
+```
+cmd/claude-serve/  CLI entrypoint
+internal/claude/   NDJSON driver — subprocess, events, control_request
+internal/session/  session manager — lifecycle, streaming sink
+internal/mcp/      MCP server (mark3labs/mcp-go) + unix transport
+internal/httpapi/  HTTP server — OpenAI + Anthropic shapes over SSE
+test/smoke/        real-`claude` integration tests
 ```
 
-Shell resize: `{"cols":80,"rows":24}`.
+## Endpoints
 
-### Health and Docs
+| Path | Method | Purpose |
+|---|---|---|
+| `/health` | GET | liveness |
+| `/v1/models` | GET | OpenAI/Anthropic-shaped model list |
+| `/v1/chat/completions` | POST | OpenAI chat (streaming + non-streaming) |
+| `/v1/messages` | POST | Anthropic Messages (streaming + non-streaming) |
+| `/v1/sessions` | GET | list active sessions |
+| `/v1/sessions/{id}` | GET | session metadata |
+| `/v1/sessions/{id}` | DELETE | terminate one session |
 
-- `GET /health` - returns `{"status":"ok"}` or `{"status":"degraded"}`
-- `GET /docs/` - Swagger UI
+## Limits
 
-### Request Options
-
-| Field | Description |
-|-------|-------------|
-| `stream` | `true` (default) or `false` |
-| `tools` | `all`, `none`, `mcp`, `computer` (string only, arrays ignored) |
-| `allowed_tools` | Comma-separated tool names |
-| `disallowed_tools` | Comma-separated tool names |
-| `permission_mode` | `auto` or `bypassPermissions` |
-| `system_prompt` | Custom system prompt |
-| `raw_output` | Return raw stream-json from CLI |
-
-### Errors
-
-Ollama: `{"error":"message"}`
-OpenAI: `{"error":{"message":"...","type":"...","code":"..."}}`
-
-## Examples
-
-```sh
-./examples/ollama server.go              # Review code
-./examples/openai main.go                # Explain code
-./examples/generate 'http server in go'  # Generate code
-./examples/websocket                     # Interactive session
-```
-
-## Security
-
-- Shell endpoint (`/v1/shell`) provides full system access
-- Enable `JWT_SECRET` in production
-- CORS: dev mode allows all origins, production restricts to same-host
-- WebSocket: validates origin header when auth enabled (non-browser OK)
-- Use reverse proxy with TLS for remote access
-- Container runs as non-root user
-
-## Development
-
-```sh
-pre-commit install  # Install git hooks
-make test           # Run tests
-make lint           # Run go vet
-```
-
-See CLAUDE.md for code patterns.
-
-## License
-
-[GPL-3.0](LICENSE)
+- One claude subprocess per session. With multi-turn (via `X-Session-Id`),
+  cache and conversation state are reused across HTTP calls.
+- Stateless mode (no session header): each request flattens message history
+  into a transcript-style prompt and spawns a fresh session. Simple and
+  correct, but no cache reuse and a cold-start cost per call (~1s).
