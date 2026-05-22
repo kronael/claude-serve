@@ -1,11 +1,32 @@
 # claude-serve
 
-Local HTTP adapter for the `claude` CLI. Exposes OpenAI Chat Completions
-and Anthropic Messages APIs backed by a local `claude` subprocess.
+Turns local `claude` into an OpenAI- or Anthropic-compatible HTTP API.
+Point any existing AI tool at it; it talks to your already-running `claude`
+subscription instead of the cloud.
+
+> *Most of the weird things in software arise because of twisted price signals.*
+> — paraphrasing Charlie Munger
+>
+> You pay a flat rate for a Claude subscription. Every existing AI tool
+> charges you again per token via the API. claude-serve routes around that.
+
+Bonus: you get full `claude` capabilities — MCP servers, file access,
+project context, tools — not the stripped-down Messages API surface.
+Sessions are kept alive across turns so the prompt cache actually works.
+Closing a stream mid-response interrupts the subprocess immediately.
+
+---
 
 ## Quick start
 
-Requirements: `claude` CLI installed and logged in, Go ≥ 1.22.
+Verify `claude` is ready first:
+
+```sh
+claude --version
+claude -p "ping"    # should return something, not hang
+```
+
+Then build and run:
 
 ```sh
 git clone https://github.com/onvos/claude-serve
@@ -14,31 +35,43 @@ make build
 ./tmp/claude-serve --http=127.0.0.1:11435
 ```
 
-Network exposure (requires auth):
+Smoke test it:
+
+```sh
+curl http://127.0.0.1:11435/health
+# → {"status":"ok"}
+```
+
+Network exposure (use `--api-key` any time you bind beyond loopback):
 
 ```sh
 ./tmp/claude-serve --http=0.0.0.0:11435 --api-key=your-token
 ```
 
+---
+
 ## Client settings
 
-**OpenAI-compatible clients** (Continue, Cline, aider, openai-python, …):
+**OpenAI-compatible** (Continue, Cline, aider, openai-python, …):
 
 | Setting | Value |
 |---|---|
 | Base URL | `http://127.0.0.1:11435/v1` |
-| API key | any non-empty string (or your real token if `--api-key` is set) |
+| API key | any non-empty string (or your bearer token if `--api-key` is set) |
 
-**Anthropic-compatible clients** (anthropic-python, …):
+**Anthropic-compatible** (anthropic-python, …):
 
 | Setting | Value |
 |---|---|
 | Base URL | `http://127.0.0.1:11435` |
-| API key | any non-empty string (or your real token if `--api-key` is set) |
+| API key | any non-empty string (or your bearer token if `--api-key` is set) |
 
-**Models:** `haiku`, `sonnet`, `opus`. Versioned Claude model IDs
-(`claude-3-5-sonnet-20241022`, `claude-sonnet-4-5`, …) are normalized
-to the matching family. Unknown names fall back to `sonnet`.
+**Models:** `haiku`, `sonnet`, `opus`. Any versioned Claude model ID
+(`claude-3-5-sonnet-20241022`, `claude-sonnet-4-5`, …) is normalized to the
+matching family. Unknown names silently fall back to `sonnet` — if routing
+matters, use the bare names.
+
+---
 
 ## Example
 
@@ -56,6 +89,8 @@ curl http://127.0.0.1:11435/v1/messages \
 
 Add `"stream": true` to either for SSE streaming.
 
+---
+
 ## Flags
 
 | Flag | Default | Description |
@@ -66,66 +101,87 @@ Add `"stream": true` to either for SSE streaming.
 | `--idle-timeout` | `30m` | Close sessions idle for at least this long |
 | `-v` | false | Verbose request logging |
 
+---
+
 ## Security
 
-No auth by default — safe for loopback only. If binding to a non-loopback
-address, set `--api-key`. `/health` is always unauthenticated. Everything
-else returns `401` when a key is configured and the `Authorization: Bearer
-<key>` header is absent or wrong. Auth scheme matching is case-insensitive
-(`Bearer` / `bearer` both work); the token is case-sensitive.
+No auth by default — safe for loopback only. With `--api-key` set,
+everything except `/health` requires `Authorization: Bearer <key>`.
+The scheme is case-insensitive (`Bearer` / `bearer` both work); the
+token is not.
+
+---
 
 ## Sessions and caching
 
-- Clients that re-send the full conversation history each turn are
-  automatically routed to the same `claude` subprocess — no configuration
-  needed. This keeps the prompt cache active across turns.
-- Pin a session explicitly with `X-Session-Id: <uuid>`. Takes precedence
-  over auto-routing.
-- Sessions close after `--idle-timeout` of inactivity.
-- Disconnecting mid-stream sends an interrupt to the underlying session;
-  the in-flight turn ends immediately instead of running to completion.
+Clients that re-send the full conversation history each turn are
+automatically routed to the same `claude` subprocess — no configuration
+needed. This is why prompt caching actually works: same subprocess,
+same context window, claude's cache hit rate stays high.
 
-Inspect sessions:
+- Pin a session with `X-Session-Id: <uuid>` — takes precedence over auto-routing
+- Sessions close after `--idle-timeout` of inactivity (default 30m)
+- Closing a stream mid-response interrupts the subprocess immediately —
+  tokens stop, you don't pay for the rest of the generation
 
 ```sh
-curl http://127.0.0.1:11435/v1/sessions          # list with usage
+curl http://127.0.0.1:11435/v1/sessions          # list with usage + cost
 curl http://127.0.0.1:11435/v1/sessions/$SID      # one session
 curl -X DELETE http://127.0.0.1:11435/v1/sessions/$SID
 ```
+
+---
 
 ## API surface
 
 | Endpoint | Notes |
 |---|---|
-| `GET /health` | Liveness — always 200, no auth required |
+| `GET /health` | Always 200, no auth required |
 | `GET /v1/models` | Model list (`haiku`, `sonnet`, `opus`) |
 | `POST /v1/chat/completions` | OpenAI shape, streaming + non-streaming |
 | `POST /v1/messages` | Anthropic shape, streaming + non-streaming |
-| `GET /v1/sessions` | All sessions with per-session usage |
+| `GET /v1/sessions` | All sessions with per-session token usage and cost |
 | `GET /v1/sessions/{id}` | One session: turns, tokens, cost |
 | `DELETE /v1/sessions/{id}` | Terminate a session |
 | `GET /metrics` | Prometheus exposition |
 
+---
+
 ## Limitations
 
-- Single-user, local. No rate limiting, no body-size limit.
+- Single-user, local. No rate limiting, no body-size limit, no auth on
+  the subprocess itself — if `claude` needs re-login it will hang.
 - `temperature`, `top_p`, `n`, `tools`, `response_format` and other
-  sampling fields are accepted but currently ignored; claude's defaults apply.
+  sampling fields are accepted but ignored; claude's defaults apply.
 - Not a hosted multi-tenant gateway.
+
+---
 
 ## MCP
 
-Run as an MCP server (stdio or unix socket) instead of HTTP:
+Run as an MCP server instead of (or alongside) HTTP:
 
 ```sh
-./tmp/claude-serve                        # MCP on stdio (default)
-./tmp/claude-serve --socket=/tmp/cs.sock  # MCP on unix socket
+./tmp/claude-serve --socket=/tmp/cs.sock          # MCP on unix socket
 ./tmp/claude-serve --http=:11435 --socket=/tmp/cs.sock  # both
 ```
 
-MCP tools: `session.create`, `session.list`, `session.close`,
-`session.send`, `session.interrupt`, `session.set_model`,
-`session.set_permission_mode`.
+Tools: `session.create`, `session.list`, `session.close`, `session.send`
+(streaming via `notifications/progress`), `session.interrupt`,
+`session.set_model`, `session.set_permission_mode`.
+
+Claude Desktop `mcpServers` entry:
+
+```json
+{
+  "claude-serve": {
+    "command": "/path/to/claude-serve",
+    "args": ["--socket=/tmp/cs.sock"]
+  }
+}
+```
+
+---
 
 ## Integrations
 
@@ -137,8 +193,8 @@ from openai import OpenAI
 client = OpenAI(base_url="http://127.0.0.1:11435/v1", api_key="x")
 ```
 
-Or set `OPENAI_BASE_URL=http://127.0.0.1:11435/v1` and any tool using
-the SDK will use claude-serve automatically.
+Or just set `OPENAI_BASE_URL=http://127.0.0.1:11435/v1` — any tool
+using the SDK picks it up automatically.
 </details>
 
 <details>
@@ -181,6 +237,8 @@ export OPENROUTER_API_KEY=x
 hermes chat --provider openrouter -m haiku -q "your prompt"
 ```
 </details>
+
+---
 
 ## Docs
 
