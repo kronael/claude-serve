@@ -23,7 +23,6 @@ Verify `claude` is ready first:
 
 ```sh
 claude --version
-claude -p "ping"    # should return something, not hang
 ```
 
 Then build and run:
