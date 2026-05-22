@@ -7,6 +7,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/onvos/claude-serve/internal/metrics"
@@ -54,9 +55,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log.Printf("http %s %s", r.Method, r.URL.Path)
 	}
 	if s.apiKey != "" && r.URL.Path != "/health" {
+		// RFC 7235: auth scheme is case-insensitive; token is not.
 		auth := r.Header.Get("Authorization")
-		if auth != "Bearer "+s.apiKey {
-			http.Error(w, `{"error":{"message":"invalid api key","type":"authentication_error"}}`, http.StatusUnauthorized)
+		token, ok := strings.CutPrefix(strings.ToLower(auth), "bearer ")
+		if !ok || auth[len(auth)-len(token):] != s.apiKey {
+			w.Header().Set("content-type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid api key","type":"authentication_error"}}`))
 			return
 		}
 	}
