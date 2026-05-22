@@ -6,6 +6,28 @@ project adheres to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-05-22
+
+> claude-serve v2.2.0 — network-safe auth + sharper docs
+>
+> Add `--api-key` so you can safely expose claude-serve beyond loopback — point aeon, self-hosted runners, or any remote tool at it without leaving it open.
+>
+> • `--api-key` flag — requires `Authorization: Bearer <key>` on all endpoints except `/health`
+> • Bearer scheme is case-insensitive (RFC 7235); token is not
+> • 401 responses carry `application/json` with OpenAI-compatible error shape
+> • README rewritten as operator reference — quick start, flags table, API surface, benefits up front
+>
+> Full notes: https://github.com/onvos/claude-serve/blob/main/CHANGELOG.md
+
+### Added
+
+- `--api-key` — Bearer token auth on all HTTP endpoints except `/health`. Safe to bind `0.0.0.0` when set.
+
+### Fixed
+
+- Bearer scheme matching is now case-insensitive per RFC 7235 (`bearer` and `Bearer` both accepted).
+- 401 error response sets `Content-Type: application/json` and returns an OpenAI-shaped error body.
+
 ## [2.1.0] - 2026-05-16
 
 > Caching, metering, metrics. Conversations now stick to the same
@@ -107,7 +129,8 @@ Prior shape — multi-API Go HTTP server with Ollama / OpenAI / WebSocket
 endpoints and JWT auth. Tagged retroactively for history. See `git show
 v1.0.0` for the tree at that point.
 
-[Unreleased]: https://github.com/onvos/claude-serve/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/onvos/claude-serve/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/onvos/claude-serve/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/onvos/claude-serve/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/onvos/claude-serve/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/onvos/claude-serve/compare/v1.0.0...v2.0.0

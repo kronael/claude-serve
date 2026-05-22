@@ -10,10 +10,10 @@ subscription instead of the cloud.
 > You pay a flat rate for a Claude subscription. Every existing AI tool
 > charges you again per token via the API. claude-serve routes around that.
 
-Bonus: you get full `claude` capabilities — MCP servers, file access,
-project context, tools — not the stripped-down Messages API surface.
-Sessions are kept alive across turns so the prompt cache actually works.
-Closing a stream mid-response interrupts the subprocess immediately.
+You get full `claude` — MCP servers, file access, project context, tools —
+not the stripped Messages API surface. Sessions stay alive across turns so
+the prompt cache works. Close a stream mid-response and the subprocess stops
+immediately; you pay for what you got, not what would have been generated.
 
 ---
 
@@ -143,16 +143,6 @@ curl -X DELETE http://127.0.0.1:11435/v1/sessions/$SID
 | `GET /v1/sessions/{id}` | One session: turns, tokens, cost |
 | `DELETE /v1/sessions/{id}` | Terminate a session |
 | `GET /metrics` | Prometheus exposition |
-
----
-
-## Limitations
-
-- Single-user, local. No rate limiting, no body-size limit, no auth on
-  the subprocess itself — if `claude` needs re-login it will hang.
-- `temperature`, `top_p`, `n`, `tools`, `response_format` and other
-  sampling fields are accepted but ignored; claude's defaults apply.
-- Not a hosted multi-tenant gateway.
 
 ---
 
