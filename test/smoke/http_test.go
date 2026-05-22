@@ -28,7 +28,7 @@ func httpServer(t *testing.T) (baseURL string, stop func()) {
 	// Use t.TempDir() for all sessions to keep claude out of the test
 	// directory (which contains files that confuse it into tool-using
 	// loops). The probe in test/probe/ uses a similarly clean cwd.
-	srv := httpapi.New(mgr, "127.0.0.1:0", false)
+	srv := httpapi.New(mgr, "127.0.0.1:0", false, "")
 	srv.SetDefaultCwd(t.TempDir())
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

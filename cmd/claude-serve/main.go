@@ -33,6 +33,7 @@ func main() {
 	socket := flag.String("socket", "", "unix socket path for MCP server")
 	httpAddr := flag.String("http", "", "HTTP listen addr (e.g. :11435) for OpenAI + Anthropic API")
 	idleTimeout := flag.Duration("idle-timeout", 30*time.Minute, "close HTTP-API sessions idle for at least this long")
+	apiKey := flag.String("api-key", "", "require Bearer <key> on all HTTP endpoints except /health; empty = no auth")
 	verbose := flag.Bool("v", false, "verbose logging")
 	flag.Parse()
 
@@ -45,7 +46,7 @@ func main() {
 
 	mcpSrv := mcp.NewServer(mgr)
 
-	httpSrv := startHTTP(mgr, *httpAddr, *verbose)
+	httpSrv := startHTTP(mgr, *httpAddr, *verbose, *apiKey)
 	mcpDone := startMCP(ctx, mcpSrv, *socket, *httpAddr != "")
 
 	select {
@@ -64,11 +65,11 @@ func main() {
 }
 
 // startHTTP returns nil if no HTTP listen addr was configured.
-func startHTTP(mgr *session.Manager, addr string, verbose bool) *httpapi.Server {
+func startHTTP(mgr *session.Manager, addr string, verbose bool, apiKey string) *httpapi.Server {
 	if addr == "" {
 		return nil
 	}
-	srv := httpapi.New(mgr, addr, verbose)
+	srv := httpapi.New(mgr, addr, verbose, apiKey)
 	go func() {
 		fmt.Fprintf(os.Stderr, "claude-serve: HTTP listening on %s\n", addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

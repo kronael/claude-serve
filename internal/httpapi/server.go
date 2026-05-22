@@ -19,14 +19,15 @@ type Server struct {
 	srv        *http.Server
 	verbose    bool
 	defaultCwd string
+	apiKey     string
 }
 
 // SetDefaultCwd configures the working directory that newly-spawned claude
 // sessions inherit. Empty (the default) inherits the parent process cwd.
 func (s *Server) SetDefaultCwd(dir string) { s.defaultCwd = dir }
 
-func New(mgr *session.Manager, addr string, verbose bool) *Server {
-	s := &Server{mgr: mgr, mux: http.NewServeMux(), verbose: verbose}
+func New(mgr *session.Manager, addr string, verbose bool, apiKey string) *Server {
+	s := &Server{mgr: mgr, mux: http.NewServeMux(), verbose: verbose, apiKey: apiKey}
 	s.routes()
 	s.srv = &http.Server{
 		Addr:              addr,
@@ -51,6 +52,13 @@ func (s *Server) routes() {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.verbose {
 		log.Printf("http %s %s", r.Method, r.URL.Path)
+	}
+	if s.apiKey != "" && r.URL.Path != "/health" {
+		auth := r.Header.Get("Authorization")
+		if auth != "Bearer "+s.apiKey {
+			http.Error(w, `{"error":{"message":"invalid api key","type":"authentication_error"}}`, http.StatusUnauthorized)
+			return
+		}
 	}
 	s.mux.ServeHTTP(w, r)
 }
